@@ -46,6 +46,7 @@ class AirborneConfig:
     pause_hotkey: str
     default_mode: str
     companion_name: str
+    redact_contact_info: bool = True
 
 
 def load_config(path: Path | None = None) -> AirborneConfig:
@@ -77,6 +78,7 @@ def load_config(path: Path | None = None) -> AirborneConfig:
     hotkeys = raw.get("hotkeys", {})
     mode = raw.get("mode", {})
     theme = raw.get("theme", {})
+    privacy = raw.get("privacy", {})
 
     return AirborneConfig(
         provider=ProviderConfig(
@@ -93,4 +95,5 @@ def load_config(path: Path | None = None) -> AirborneConfig:
         pause_hotkey=str(hotkeys.get("pause", "ctrl+alt+p")),
         default_mode=str(mode.get("default", "dry-run")),
         companion_name=str(theme.get("companion_name", "Keshav")),
+        redact_contact_info=bool(privacy.get("redact_contact_info", True)),
     )

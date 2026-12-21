@@ -5,11 +5,16 @@ from __future__ import annotations
 from brain.privacy.patterns import REDACTED, find_sensitive_spans
 
 
-def redact_text(text: str) -> tuple[str, list[str]]:
+def redact_text(
+    text: str,
+    *,
+    redact_contact_info: bool | None = None,
+) -> tuple[str, list[str]]:
     """Replace sensitive spans in ``text`` with a placeholder.
 
     Args:
         text: Untrusted text that may contain secrets.
+        redact_contact_info: Optional override for email and phone redaction.
 
     Returns:
         A pair of (redacted text, finding kinds). Finding kinds never include
@@ -18,7 +23,7 @@ def redact_text(text: str) -> tuple[str, list[str]]:
 
     if not text:
         return text, []
-    spans = find_sensitive_spans(text)
+    spans = find_sensitive_spans(text, redact_contact_info=redact_contact_info)
     if not spans:
         return text, []
     pieces: list[str] = []

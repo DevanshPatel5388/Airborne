@@ -50,6 +50,59 @@ TRANSIT_RE = re.compile(
     r"\b(?:transit|institution)\b[:\s#-]*(\d{3,5})\b",
     re.IGNORECASE,
 )
+VOID_CHEQUE_RE = re.compile(r"\b\d{5}-\d{3}-\d{7,12}\b")
+EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+\d{1,3}[\s.-]*)?(?:\(?\d{3}\)?[\s.-]*)\d{3}[\s.-]*\d{4}(?!\d)"
+    r"|(?<!\d)\+\d{1,3}[\s.-]*\d(?:[\d\s().-]{6,}\d)(?!\d)"
+)
+TOKEN_RE = re.compile(r"\S+")
+SECRET_LABELS = frozenset(
+    {
+        "password",
+        "passcode",
+        "passwd",
+        "pwd",
+        "pw",
+        "pin",
+        "secret",
+        "token",
+        "api",
+        "security",
+    }
+)
+BANK_LABELS = frozenset(
+    {
+        "transit",
+        "institution",
+        "branch",
+        "account",
+        "acct",
+        "chequing",
+        "savings",
+    }
+)
+SEPARATORS = frozenset({":", "=", "-", "→", "->", "is", "was"})
+VALUE_STOPWORDS = frozenset(
+    {
+        "is",
+        "was",
+        "the",
+        "a",
+        "an",
+        "my",
+        "your",
+        "for",
+        "of",
+        "to",
+        "and",
+        "or",
+        "key",
+        "answer",
+        "number",
+        "code",
+    }
+)
 
 
 def luhn_ok(digits: str) -> bool:
@@ -126,11 +179,16 @@ def high_entropy_secret(token: str) -> bool:
     return classes >= 2 and shannon_entropy(token) >= 3.5
 
 
-def find_sensitive_spans(text: str) -> list[tuple[int, int, str]]:
+def find_sensitive_spans(
+    text: str,
+    *,
+    redact_contact_info: bool | None = None,
+) -> list[tuple[int, int, str]]:
     """Return (start, end, kind) spans that must be redacted.
 
     Args:
         text: Raw text from OCR, accessibility, clipboard, notes, or tools.
+        redact_contact_info: When None, read the config toggle. Default is on.
 
     Returns:
         Non-overlapping spans sorted by start index. Later overlapping matches
@@ -169,11 +227,148 @@ def find_sensitive_spans(text: str) -> list[tuple[int, int, str]]:
         hits.append((match.start(1), match.end(1), "labeled_secret"))
     for match in TRANSIT_RE.finditer(text):
         hits.append((match.start(1), match.end(1), "transit"))
+    hits.extend(_labeled_secret_spans(text))
+    hits.extend(_canadian_banking_spans(text))
+    for match in VOID_CHEQUE_RE.finditer(text):
+        hits.append((match.start(), match.end(), "void_cheque"))
+    if _contact_info_enabled(redact_contact_info):
+        for match in EMAIL_RE.finditer(text):
+            hits.append((match.start(), match.end(), "email"))
+        for match in PHONE_RE.finditer(text):
+            hits.append((match.start(), match.end(), "phone"))
     for match in HIGH_ENTROPY_RE.finditer(text):
         if high_entropy_secret(match.group(0)):
             hits.append((match.start(), match.end(), "high_entropy"))
 
     return _dedupe(hits)
+
+
+def _contact_info_enabled(override: bool | None) -> bool:
+    if override is not None:
+        return override
+    try:
+        from brain.runtime import load_runtime_config
+
+        return load_runtime_config().redact_contact_info
+    except Exception:
+        return True
+
+
+def _tokens(text: str) -> list[tuple[int, int, str]]:
+    tokens: list[tuple[int, int, str]] = []
+    for match in TOKEN_RE.finditer(text):
+        raw = match.group(0)
+        start = match.start()
+        parts = re.split(r"([:=\-→])", raw)
+        cursor = start
+        for part in parts:
+            if not part:
+                continue
+            tokens.append((cursor, cursor + len(part), part))
+            cursor += len(part)
+    return tokens
+
+
+def _bare(token: str) -> str:
+    return token.strip(".,;:!?()[]{}\"'").lower()
+
+
+def _labeled_secret_spans(text: str) -> list[tuple[int, int, str]]:
+    """Redact a secret value that follows a label within about four words."""
+
+    tokens = _tokens(text)
+    hits: list[tuple[int, int, str]] = []
+    index = 0
+    while index < len(tokens):
+        label_width = _secret_label_width(tokens, index)
+        if label_width == 0:
+            index += 1
+            continue
+        value = _value_after(tokens, index + label_width, window=4)
+        if value is not None:
+            start, end, raw = value
+            cleaned = raw.strip(".,;:!?")
+            lead = raw.find(cleaned)
+            begin = start + max(lead, 0)
+            hits.append((begin, begin + len(cleaned), "labeled_secret"))
+        index += label_width
+    return hits
+
+
+def _secret_label_width(tokens: list[tuple[int, int, str]], index: int) -> int:
+    word = _bare(tokens[index][2])
+    nxt = _bare(tokens[index + 1][2]) if index + 1 < len(tokens) else ""
+    if word == "api" and nxt == "key":
+        return 2
+    if word == "security" and nxt == "answer":
+        return 2
+    if word in SECRET_LABELS and word not in {"api", "security"}:
+        return 1
+    return 0
+
+
+def _value_after(
+    tokens: list[tuple[int, int, str]],
+    start: int,
+    *,
+    window: int,
+) -> tuple[int, int, str] | None:
+    seen = 0
+    index = start
+    while index < len(tokens) and seen < window:
+        raw = tokens[index][2]
+        bare = _bare(raw)
+        if bare in SEPARATORS or raw in SEPARATORS or bare == "":
+            index += 1
+            continue
+        seen += 1
+        if bare in VALUE_STOPWORDS:
+            index += 1
+            continue
+        if _looks_like_secret_value(bare):
+            return tokens[index]
+        return None
+    return None
+
+
+def _looks_like_secret_value(value: str) -> bool:
+    if len(value) < 3:
+        return False
+    if value in SECRET_LABELS or value in BANK_LABELS:
+        return False
+    has_digit = any(ch.isdigit() for ch in value)
+    has_symbol = any(not ch.isalnum() for ch in value)
+    return has_digit or has_symbol or len(value) >= 8
+
+
+def _canadian_banking_spans(text: str) -> list[tuple[int, int, str]]:
+    """Redact transit, institution, and account numbers near banking labels."""
+
+    tokens = _tokens(text)
+    label_indexes = [
+        index for index, (_start, _end, raw) in enumerate(tokens) if _bare(raw) in BANK_LABELS
+    ]
+    if not label_indexes:
+        return []
+    hits: list[tuple[int, int, str]] = []
+    for index, (start, end, raw) in enumerate(tokens):
+        digits = re.sub(r"\D", "", raw)
+        if not digits or digits != raw.strip(".,;:"):
+            # Keep pure digit tokens, including those with trailing punctuation.
+            if not re.fullmatch(r"\d{3,12}[.,;:]?", raw):
+                continue
+            digits = re.sub(r"\D", "", raw)
+        if not any(abs(index - label) <= 5 for label in label_indexes):
+            continue
+        if len(digits) == 5:
+            hits.append((start, start + 5, "transit"))
+        elif len(digits) == 3:
+            hits.append((start, start + 3, "institution"))
+        elif 7 <= len(digits) <= 12:
+            hits.append((start, start + len(digits), "account"))
+        elif end > start and raw[: len(digits)] == digits:
+            continue
+    return hits
 
 
 def _dedupe(hits: Iterable[tuple[int, int, str]]) -> list[tuple[int, int, str]]:

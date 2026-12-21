@@ -12,9 +12,13 @@ from airborne_shell.runtime import ShellRuntime
 def run_tray(runtime: ShellRuntime) -> int:
     """Show a blue tray tooltip, Keshav overlay, and the capture loop."""
 
+    from brain.settings import contact_info_enabled, set_redact_contact_info
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import (
         QApplication,
+        QCheckBox,
+        QDialog,
+        QDialogButtonBox,
         QHBoxLayout,
         QLabel,
         QLineEdit,
@@ -22,6 +26,7 @@ def run_tray(runtime: ShellRuntime) -> int:
         QMessageBox,
         QPushButton,
         QSystemTrayIcon,
+        QVBoxLayout,
         QWidget,
     )
 
@@ -43,6 +48,7 @@ def run_tray(runtime: ShellRuntime) -> int:
     menu = QMenu()
     menu.addAction("Pause", runtime.toggle_pause)
     menu.addAction("Live talk", lambda: runtime.set_live_talk(not runtime.live_talk))
+    menu.addAction("Settings", lambda: _open_settings(overlay))
     for mode in ("dry-run", "background", "drive", "guide"):
         menu.addAction(mode, lambda checked=False, value=mode: runtime.set_mode(value))
     menu.addAction("Quit", app.quit)
@@ -89,6 +95,19 @@ def run_tray(runtime: ShellRuntime) -> int:
 
     send.clicked.connect(submit)
     ask.returnPressed.connect(submit)
+
+    def _open_settings(parent: QWidget) -> None:
+        dialog = QDialog(parent)
+        dialog.setWindowTitle("Airborne settings")
+        box = QVBoxLayout(dialog)
+        contact = QCheckBox("Redact email addresses and phone numbers", dialog)
+        contact.setChecked(contact_info_enabled())
+        box.addWidget(contact)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save, dialog)
+        buttons.accepted.connect(dialog.accept)
+        box.addWidget(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            set_redact_contact_info(contact.isChecked())
 
     from airborne_shell.hotkeys import start_hotkeys
 
