@@ -15,7 +15,19 @@ PROVIDER_HOSTS: dict[str, str] = {
     "anthropic": "api.anthropic.com",
     "gemini": "generativelanguage.googleapis.com",
     "openrouter": "openrouter.ai",
+    "groq": "api.groq.com",
+    "cloudflare": "api.cloudflare.com",
 }
+
+# Browser sign-up pages. Opened by the wizard, never contacted by the brain.
+SIGNUP_HOSTS = frozenset(
+    {
+        "aistudio.google.com",
+        "console.groq.com",
+        "openrouter.ai",
+        "dash.cloudflare.com",
+    }
+)
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
@@ -68,13 +80,23 @@ def resolve_provider_host(provider_name: str, base_url: str = "") -> str | None:
     """
 
     name = provider_name.strip()
-    if not name or name in {"demo", "local"}:
+    if not name or name in {"demo", "local", "router"}:
         return None
-    if name == "openai-compatible":
-        if not base_url:
-            raise ValueError("openai-compatible requires provider.base_url in config.toml")
-        return host_from_base_url(base_url)
-    try:
-        return PROVIDER_HOSTS[name]
-    except KeyError as exc:
-        raise ValueError(f"Unknown provider {name!r}") from exc
+    if name not in {"gemini", "openrouter", "groq", "cloudflare"}:
+        raise ValueError(f"Unknown free provider {name!r}")
+    return PROVIDER_HOSTS[name]
+
+
+def resolve_enabled_hosts(enabled: tuple[str, ...] | list[str]) -> frozenset[str]:
+    """Return API hosts for the free providers the user enabled.
+
+    Args:
+        enabled: Provider ids from config.
+    """
+
+    hosts: set[str] = set()
+    for name in enabled:
+        host = resolve_provider_host(name)
+        if host:
+            hosts.add(host)
+    return frozenset(hosts)

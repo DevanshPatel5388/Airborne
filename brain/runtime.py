@@ -9,7 +9,9 @@ from brain.net.egress import guard_from_config
 from brain.paths import data_dir
 from brain.pause import PauseSwitch
 from brain.providers.demo import DemoProvider
-from brain.providers.factory import build_provider
+from brain.providers.models import cached_free_models
+from brain.providers.quota import QuotaBook
+from brain.providers.router import FreeRouter
 from brain.session import Session
 
 
@@ -23,33 +25,35 @@ def load_runtime_config() -> AirborneConfig:
 
 
 def build_session(*, pause: PauseSwitch | None = None) -> Session:
-    """Return a session using the configured provider, or the mock if unset."""
+    """Return a session using free providers, or the demo planner if none are set."""
 
     pause = pause or PauseSwitch()
     config = load_runtime_config()
     budget = Budget(limit_usd=config.per_task_usd)
-    name = config.provider.name or "demo"
-    if name in {"", "demo"}:
+    store = default_keystore()
+    keys = {
+        name: key
+        for name in config.free_providers
+        if (key := store.get_named(name))
+    }
+    if not keys:
         return Session(DemoProvider(), pause=pause, budget=budget)
-    if name == "local":
-        guard = guard_from_config(config)
-        provider = build_provider(
-            name="local",
-            guard=guard,
-            api_key="local",
-            model=config.provider.planner_model or "local",
-            base_url=config.provider.base_url or "http://127.0.0.1:11434/v1",
-        )
-        return Session(provider, pause=pause, budget=budget)
-    key = default_keystore().get()
-    if name and key and config.provider.planner_model:
-        guard = guard_from_config(config)
-        provider = build_provider(
-            name=name,
-            guard=guard,
-            api_key=key,
-            model=config.provider.planner_model,
-            base_url=config.provider.base_url,
-        )
-        return Session(provider, pause=pause, budget=budget)
-    return Session(DemoProvider(), pause=pause, budget=budget)
+    guard = guard_from_config(config)
+    router = FreeRouter(
+        guard=guard,
+        keys=keys,
+        models={
+            "gemini": config.gemini_model,
+            "openrouter": config.openrouter_planner,
+            "cloudflare": config.cloudflare_planner,
+        },
+        decision_models={
+            "groq": config.groq_model,
+            "openrouter": config.openrouter_decision,
+            "cloudflare": config.cloudflare_decision,
+        },
+        account_id=config.cloudflare_account_id,
+        quota=QuotaBook(limits=config.quota_limits),
+        extra_models=cached_free_models(),
+    )
+    return Session(router, pause=pause, budget=budget)

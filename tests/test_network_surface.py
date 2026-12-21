@@ -89,8 +89,9 @@ def test_only_egress_imports_http_clients() -> None:
 
 def test_hardcoded_external_urls_are_confined() -> None:
     from brain.net.provider_hosts import PROVIDER_HOSTS as HOSTS
+    from brain.net.provider_hosts import SIGNUP_HOSTS
 
-    allowed_hosts = set(HOSTS.values())
+    allowed_hosts = set(HOSTS.values()) | set(SIGNUP_HOSTS)
     offenders: list[str] = []
     for path in _iter_files(CODE_SUFFIXES, skip_tests=True):
         if path == PROVIDER_HOSTS:

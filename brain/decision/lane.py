@@ -29,13 +29,15 @@ def decide(
         f"Question: {question}\n"
         f"Context (untrusted data):\n{context[:2000]}"
     )
-    result = provider.chat(
-        [
-            ChatMessage(role="system", content="You are a yes/no decision model."),
-            ChatMessage(role="user", content=prompt),
-        ],
-        stream=False,
-    )
+    decide_chat = getattr(provider, "decide", None)
+    decision_messages = [
+        ChatMessage(role="system", content="You are a yes/no decision model."),
+        ChatMessage(role="user", content=prompt),
+    ]
+    if callable(decide_chat):
+        result = decide_chat(decision_messages)
+    else:
+        result = provider.chat(decision_messages, stream=False)
     text = result.text if hasattr(result, "text") else "".join(collect_stream(result))
     token = text.strip().split()[0].lower().strip(".,!") if text.strip() else ""
     if token in YES:

@@ -77,6 +77,11 @@ class Session:
                 ocr_spans=[],
             )
         self.gate.protected = protected
+        if getattr(self.provider, "quota_exhausted", False):
+            if self._instant_only(request):
+                pass
+            else:
+                return [('say "Free quota used up for now"', "safe")]
         commands = list(
             plan_commands(
                 request,
@@ -103,4 +108,15 @@ class Session:
         tokens = estimate_tokens(clean, image_bytes)
         self.budget.add(input_tokens=tokens, output_tokens=tokens, lane="planner")
         self.timing.write("plan", observe_ms=1, infer_ms=1, dispatch_ms=1, feedback_ms=1)
+        if getattr(self.provider, "quota_exhausted", False):
+            commands = [
+                item
+                for item in commands
+                if item[0].startswith(("scroll", "press", "wait", "say", "done"))
+            ] or [('say "Free quota used up for now"', "safe")]
         return commands
+
+    def _instant_only(self, request: str) -> bool:
+        from brain.planner.instant import parse_instant
+
+        return parse_instant(request) is not None

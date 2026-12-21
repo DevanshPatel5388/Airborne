@@ -21,12 +21,19 @@ class KeyStore(Protocol):
     def delete(self) -> None:
         """Remove the API key."""
 
+    def get_named(self, account: str) -> str | None:
+        """Return one named secret, or None."""
+
+    def set_named(self, account: str, key: str) -> None:
+        """Store one named secret."""
+
 
 class MemoryKeyStore:
     """In-memory store for tests. Never writes to disk."""
 
     def __init__(self) -> None:
         self._key: str | None = None
+        self._named: dict[str, str] = {}
 
     def get(self) -> str | None:
         return self._key
@@ -36,6 +43,12 @@ class MemoryKeyStore:
 
     def delete(self) -> None:
         self._key = None
+
+    def get_named(self, account: str) -> str | None:
+        return self._named.get(account)
+
+    def set_named(self, account: str, key: str) -> None:
+        self._named[account] = key
 
 
 class KeyringStore:
@@ -62,13 +75,29 @@ class KeyringStore:
         except Exception:
             return
 
+    def get_named(self, account: str) -> str | None:
+        import keyring
+
+        try:
+            return keyring.get_password(SERVICE, account)
+        except Exception:
+            return None
+
+    def set_named(self, account: str, key: str) -> None:
+        import keyring
+
+        keyring.set_password(SERVICE, account, key)
+
 
 def default_keystore() -> KeyStore:
     """Return the process keystore. Tests set AIRBORNE_KEYSTORE=memory."""
 
     if os.environ.get("AIRBORNE_KEYSTORE") == "memory":
-        return MemoryKeyStore()
+        return _MEMORY
     return KeyringStore()
+
+
+_MEMORY = MemoryKeyStore()
 
 
 def scrub(text: str, key: str | None) -> str:

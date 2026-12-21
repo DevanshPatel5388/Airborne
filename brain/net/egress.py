@@ -16,7 +16,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from brain.config import AirborneConfig, load_config
-from brain.net.provider_hosts import LOOPBACK_HOSTS, normalize_host, resolve_provider_host
+from brain.net.provider_hosts import LOOPBACK_HOSTS, normalize_host, resolve_enabled_hosts
 
 logger = logging.getLogger("airborne.egress")
 
@@ -32,20 +32,26 @@ class EgressGuard:
 
     def __init__(
         self,
-        provider_host: str | None,
+        provider_host: str | None = None,
         *,
+        provider_hosts: list[str] | tuple[str, ...] | frozenset[str] | None = None,
         timeout: float = 30.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         """Create a guard.
 
         Args:
-            provider_host: Hostname of the selected provider, or None if unset.
+            provider_host: Hostname of one selected provider, or None if unset.
+            provider_hosts: Hosts of every enabled free provider.
             timeout: HTTP timeout in seconds.
             transport: Optional httpx transport, used by tests.
         """
 
-        self.provider_host = normalize_host(provider_host) if provider_host else None
+        hosts = {normalize_host(item) for item in (provider_hosts or ()) if item}
+        if provider_host:
+            hosts.add(normalize_host(provider_host))
+        self.provider_hosts = frozenset(hosts)
+        self.provider_host = next(iter(self.provider_hosts), None)
         self._client = httpx.Client(
             timeout=timeout,
             follow_redirects=False,
@@ -68,8 +74,7 @@ class EgressGuard:
         """Return the hosts this session may contact."""
 
         hosts = set(LOOPBACK_HOSTS)
-        if self.provider_host:
-            hosts.add(self.provider_host)
+        hosts.update(self.provider_hosts)
         return frozenset(hosts)
 
     def check_url(self, url: str) -> str:
@@ -169,5 +174,5 @@ def guard_from_config(
     """
 
     cfg = config or load_config()
-    host = resolve_provider_host(cfg.provider.name, cfg.provider.base_url)
-    return EgressGuard(host, transport=transport)
+    hosts = resolve_enabled_hosts(cfg.free_providers)
+    return EgressGuard(provider_hosts=hosts, transport=transport)

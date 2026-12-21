@@ -9,7 +9,7 @@ import httpx
 import pytest
 from brain.config import AirborneConfig, ProviderConfig, load_config
 from brain.net.egress import EgressDenied, EgressGuard, guard_from_config
-from brain.net.provider_hosts import PROVIDER_HOSTS, resolve_provider_host
+from brain.net.provider_hosts import resolve_provider_host
 
 
 def _config(name: str = "", base_url: str = "") -> AirborneConfig:
@@ -45,32 +45,61 @@ def test_no_provider_allows_only_loopback() -> None:
 
 
 def test_selected_provider_host_is_allowed_others_blocked() -> None:
-    with guard_from_config(_config("openai")) as guard:
-        guard.check_url("https://api.openai.com/v1/chat/completions")
+    cfg = _config("demo")
+    cfg = AirborneConfig(
+        provider=cfg.provider,
+        per_task_usd=cfg.per_task_usd,
+        max_edge_px=cfg.max_edge_px,
+        jpeg_quality=cfg.jpeg_quality,
+        max_fps=cfg.max_fps,
+        push_to_talk=cfg.push_to_talk,
+        pause_hotkey=cfg.pause_hotkey,
+        default_mode=cfg.default_mode,
+        companion_name=cfg.companion_name,
+        free_providers=("gemini",),
+    )
+    with guard_from_config(cfg) as guard:
+        guard.check_url("https://generativelanguage.googleapis.com/v1beta/models")
         with pytest.raises(EgressDenied):
             guard.check_url("https://api.anthropic.com/v1/messages")
         with pytest.raises(EgressDenied):
             guard.check_url("https://openrouter.ai/api/v1/chat/completions")
         with pytest.raises(EgressDenied):
-            guard.check_url("https://generativelanguage.googleapis.com/v1/models")
+            guard.check_url("https://api.groq.com/openai/v1/models")
+        with pytest.raises(EgressDenied):
+            guard.check_url("https://api.openai.com/v1/models")
 
 
-@pytest.mark.parametrize("provider,host", sorted(PROVIDER_HOSTS.items()))
+@pytest.mark.parametrize(
+    "provider,host",
+    [
+        ("gemini", "generativelanguage.googleapis.com"),
+        ("groq", "api.groq.com"),
+        ("openrouter", "openrouter.ai"),
+        ("cloudflare", "api.cloudflare.com"),
+    ],
+)
 def test_each_named_provider_allows_only_its_host(provider: str, host: str) -> None:
     with EgressGuard(resolve_provider_host(provider)) as guard:
         guard.check_url(f"https://{host}/")
-        for other in PROVIDER_HOSTS.values():
+        for other in (
+            "generativelanguage.googleapis.com",
+            "api.groq.com",
+            "openrouter.ai",
+            "api.cloudflare.com",
+            "api.openai.com",
+        ):
             if other != host:
                 with pytest.raises(EgressDenied):
                     guard.check_url(f"https://{other}/")
 
 
-def test_openai_compatible_uses_configured_host_only() -> None:
-    cfg = _config("openai-compatible", "https://llm.example.test/v1")
-    with guard_from_config(cfg) as guard:
-        guard.check_url("https://llm.example.test/v1/chat/completions")
+def test_paid_hosts_stay_blocked_when_no_free_provider_is_enabled() -> None:
+    with guard_from_config(_config("demo")) as guard:
         with pytest.raises(EgressDenied):
             guard.check_url("https://api.openai.com/v1/chat/completions")
+        with pytest.raises(EgressDenied):
+            guard.check_url("https://llm.example.test/v1/chat/completions")
 
 
 def test_rejects_non_http_schemes_and_credential_urls() -> None:

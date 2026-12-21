@@ -25,6 +25,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="store_true", help="Print the package version")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("doctor", help="Show config and the current network allowlist")
+    models = sub.add_parser("models", help="List free models for enabled providers")
+    models.add_argument("--refresh", action="store_true", help="Read current free model lists")
     setup = sub.add_parser("setup", help="First-run provider wizard")
     setup.add_argument("--provider")
     setup.add_argument("--planner-model")
@@ -44,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "doctor":
         return _doctor()
+    if args.command == "models":
+        return _models(refresh=bool(args.refresh))
     if args.command == "setup":
         interactive = not (args.provider and args.planner_model and args.decision_model)
         path = run_wizard(
@@ -158,11 +162,53 @@ def _doctor() -> int:
     registered = _hotkey_registered()
     print(f"hotkey listener registered: {'yes' if registered else 'no'}")
     print(f"redact contact info: {'on' if config.redact_contact_info else 'off'}")
+    from brain.providers.quota import QuotaBook
+
+    book = QuotaBook(limits=config.quota_limits)
+    print("free quota:")
+    for name in config.free_providers or ("gemini", "groq", "openrouter", "cloudflare"):
+        snap = book.remaining(name)
+        print(f"  {name}: {snap.minute_left}/min, {snap.day_left}/day")
     print("allowed hosts:")
     for host in sorted(guard.allowed_hosts()):
         print(f"  {host}")
     print("API keys are read from the OS keychain, never from files.")
     guard.close()
+    return 0
+
+
+def _models(*, refresh: bool) -> int:
+    """Print free models. Refresh reads provider catalogs and writes a local cache."""
+
+    from brain.keystore import default_keystore
+    from brain.net.egress import guard_from_config
+    from brain.providers.free_guard import FREE_MODELS
+    from brain.providers.models import cached_free_models, refresh_free_models
+
+    config = load_runtime_config()
+    if not refresh:
+        cached = cached_free_models()
+        source = cached or {name: sorted(ids) for name, ids in FREE_MODELS.items()}
+        for name, models in source.items():
+            print(name)
+            for model in models:
+                print(f"  {model}")
+        return 0
+    store = default_keystore()
+    keys = {name: key for name in config.free_providers if (key := store.get_named(name))}
+    guard = guard_from_config(config)
+    try:
+        found = refresh_free_models(
+            guard,
+            keys=keys,
+            account_id=config.cloudflare_account_id,
+        )
+    finally:
+        guard.close()
+    for name, models in found.items():
+        print(name)
+        for model in models:
+            print(f"  {model}")
     return 0
 
 

@@ -9,6 +9,20 @@ from airborne_shell.loop import handle_user_text, run_loop
 from airborne_shell.runtime import ShellRuntime
 
 
+def _quota_lines() -> list[str]:
+    from brain.providers.quota import QuotaBook
+    from brain.runtime import load_runtime_config
+
+    config = load_runtime_config()
+    book = QuotaBook(limits=config.quota_limits)
+    names = config.free_providers or ("gemini", "groq", "openrouter", "cloudflare")
+    lines = []
+    for name in names:
+        snap = book.remaining(name)
+        lines.append(f"{name} quota: {snap.minute_left}/min, {snap.day_left}/day")
+    return lines
+
+
 def run_tray(runtime: ShellRuntime) -> int:
     """Show a blue tray tooltip, Keshav overlay, and the capture loop."""
 
@@ -49,6 +63,8 @@ def run_tray(runtime: ShellRuntime) -> int:
     menu.addAction("Pause", runtime.toggle_pause)
     menu.addAction("Live talk", lambda: runtime.set_live_talk(not runtime.live_talk))
     menu.addAction("Settings", lambda: _open_settings(overlay))
+    for line in _quota_lines():
+        menu.addAction(line)
     for mode in ("dry-run", "background", "drive", "guide"):
         menu.addAction(mode, lambda checked=False, value=mode: runtime.set_mode(value))
     menu.addAction("Quit", app.quit)

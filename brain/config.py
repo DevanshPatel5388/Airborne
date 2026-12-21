@@ -9,18 +9,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.toml"
 
-ALLOWED_PROVIDERS = frozenset(
-    {
-        "",
-        "demo",
-        "local",
-        "openai",
-        "anthropic",
-        "gemini",
-        "openrouter",
-        "openai-compatible",
-    }
-)
+ALLOWED_PROVIDERS = frozenset({"", "demo", "gemini", "groq", "openrouter", "cloudflare", "router"})
+FREE_PROVIDERS = ("gemini", "groq", "openrouter", "cloudflare")
 
 
 @dataclass(frozen=True)
@@ -47,6 +37,15 @@ class AirborneConfig:
     default_mode: str
     companion_name: str
     redact_contact_info: bool = True
+    free_providers: tuple[str, ...] = ()
+    gemini_model: str = "gemini-2.5-flash"
+    groq_model: str = "openai/gpt-oss-20b"
+    openrouter_planner: str = "meta-llama/llama-3.2-3b-instruct:free"
+    openrouter_decision: str = "meta-llama/llama-3.2-3b-instruct:free"
+    cloudflare_planner: str = "@cf/meta/llama-4-scout-17b-16e-instruct"
+    cloudflare_decision: str = "@cf/openai/gpt-oss-20b"
+    cloudflare_account_id: str = ""
+    quota_limits: dict[str, tuple[int, int]] | None = None
 
 
 def load_config(path: Path | None = None) -> AirborneConfig:
@@ -79,6 +78,26 @@ def load_config(path: Path | None = None) -> AirborneConfig:
     mode = raw.get("mode", {})
     theme = raw.get("theme", {})
     privacy = raw.get("privacy", {})
+    free = raw.get("free", {})
+    enabled = tuple(str(item).strip() for item in free.get("enabled", []) if str(item).strip())
+    for item in enabled:
+        if item not in FREE_PROVIDERS:
+            raise ValueError(f"Unknown free provider {item!r}")
+    openrouter_planner = str(
+        free.get("openrouter_planner", "meta-llama/llama-3.2-3b-instruct:free")
+    ).strip()
+    openrouter_decision = str(
+        free.get("openrouter_decision", "meta-llama/llama-3.2-3b-instruct:free")
+    ).strip()
+    for model in (openrouter_planner, openrouter_decision):
+        if model and not model.endswith(":free"):
+            raise ValueError(f"OpenRouter model {model!r} is not a :free model")
+    limits: dict[str, tuple[int, int]] = {}
+    raw_limits = free.get("limits", {})
+    if isinstance(raw_limits, dict):
+        for key, value in raw_limits.items():
+            if isinstance(value, list) and len(value) == 2:
+                limits[str(key)] = (int(value[0]), int(value[1]))
 
     return AirborneConfig(
         provider=ProviderConfig(
@@ -96,4 +115,15 @@ def load_config(path: Path | None = None) -> AirborneConfig:
         default_mode=str(mode.get("default", "dry-run")),
         companion_name=str(theme.get("companion_name", "Keshav")),
         redact_contact_info=bool(privacy.get("redact_contact_info", True)),
+        free_providers=enabled,
+        gemini_model=str(free.get("gemini_model", "gemini-2.5-flash")).strip(),
+        groq_model=str(free.get("groq_model", "openai/gpt-oss-20b")).strip(),
+        openrouter_planner=openrouter_planner,
+        openrouter_decision=openrouter_decision,
+        cloudflare_planner=str(
+            free.get("cloudflare_planner", "@cf/meta/llama-4-scout-17b-16e-instruct")
+        ).strip(),
+        cloudflare_decision=str(free.get("cloudflare_decision", "@cf/openai/gpt-oss-20b")).strip(),
+        cloudflare_account_id=str(free.get("cloudflare_account_id", "")).strip(),
+        quota_limits=limits or None,
     )

@@ -11,6 +11,24 @@ decision_model = ""
 # Used only when name = "openai-compatible". Host of this URL is the only extra allowed destination.
 base_url = ""
 
+[free]
+# Enable only the free providers whose keys you stored. Empty keeps the demo planner.
+enabled = []
+gemini_model = "gemini-2.5-flash"
+groq_model = "openai/gpt-oss-20b"
+openrouter_planner = "meta-llama/llama-3.2-3b-instruct:free"
+openrouter_decision = "meta-llama/llama-3.2-3b-instruct:free"
+cloudflare_planner = "@cf/meta/llama-4-scout-17b-16e-instruct"
+cloudflare_decision = "@cf/openai/gpt-oss-20b"
+cloudflare_account_id = ""
+
+[free.limits]
+# requests per minute, requests per day
+gemini = [10, 500]
+groq = [30, 1000]
+openrouter = [20, 200]
+cloudflare = [50, 1000]
+
 [budget]
 per_task_usd = 0.50
 currency = "USD"
