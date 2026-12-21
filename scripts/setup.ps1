@@ -21,7 +21,7 @@ if (-not (Test-Path ".venv")) {
 
 $VenvPython = Join-Path $Root ".venv\Scripts\python.exe"
 & $VenvPython -m pip install --upgrade "pip==25.3"
-& $VenvPython -m pip install -e ".[dev]"
+& $VenvPython -m pip install -e ".[dev,windows]"
 
 $HookDir = Join-Path $Root ".git\hooks"
 if (Test-Path $HookDir) {

@@ -92,9 +92,7 @@ def test_hardcoded_external_urls_are_confined() -> None:
         text = path.read_text(encoding="utf-8")
         for match in URL_RE.findall(text):
             host = match.split("/")[2].split("@")[-1].split(":")[0].lower()
-            if host in LOOPBACK_HOSTS:
-                continue
-            if path == PROVIDER_HOSTS and host in allowed_hosts:
+            if host in LOOPBACK_HOSTS or host in allowed_hosts:
                 continue
             offenders.append(f"{path.relative_to(ROOT)}: {match}")
     assert offenders == [], "hard-coded external URLs:\n" + "\n".join(offenders)

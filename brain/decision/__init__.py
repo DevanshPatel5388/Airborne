@@ -1,1 +1,5 @@
-"""Cheap decision lane. Implemented in a later milestone."""
+"""Cheap decision lane."""
+
+from brain.decision.lane import decide
+
+__all__ = ["decide"]

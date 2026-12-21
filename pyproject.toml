@@ -14,6 +14,8 @@ dependencies = [
   "httpx==0.28.1",
   "pillow==13.0.0",
   "pytesseract==0.3.13",
+  "keyring==25.7.0",
+  "cryptography==44.0.2",
 ]
 
 [project.optional-dependencies]
@@ -21,25 +23,32 @@ dev = [
   "pytest==8.4.2",
   "ruff==0.14.10",
 ]
+windows = [
+  "mss==10.1.0",
+  "pynput==1.8.1",
+  "PySide6==6.9.1",
+  "pywinauto==0.6.9",
+]
 
 [project.scripts]
 airborne = "brain.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["brain*"]
+where = [".", "shell-windows"]
+include = ["brain*", "airborne_shell*"]
 
 [tool.setuptools.package-data]
 brain = ["privacy/*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = [".", "shell-windows"]
 addopts = "-q"
 
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-src = ["brain", "tests", "scripts"]
+src = ["brain", "tests", "scripts", "shell-windows"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

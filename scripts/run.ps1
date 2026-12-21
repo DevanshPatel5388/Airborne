@@ -9,6 +9,6 @@ if (-not (Test-Path $VenvPython)) {
     throw "Virtual environment missing. Run .\scripts\setup.ps1 first."
 }
 
-Write-Host "Airborne: brain doctor (no screen capture yet)"
+Write-Host "Airborne doctor"
 & $VenvPython -m brain.cli doctor
-Write-Host "Privacy pipeline is in brain/privacy. Run pytest to exercise redaction."
+Write-Host "Start the Windows shell with: .\.venv\Scripts\python.exe -m airborne_shell.app"

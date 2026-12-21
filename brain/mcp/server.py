@@ -1,0 +1,98 @@
+"""Local MCP-style tool server. Localhost only, token required, same privacy gate."""
+
+from __future__ import annotations
+
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from brain.pause import PauseSwitch
+from brain.privacy.pipeline import filter_payload
+from brain.privacy.types import FrameInput
+from brain.safety.gate import classify
+from brain.session import Session
+
+TOOLS = (
+    "airborne_screenshot",
+    "airborne_do",
+    "airborne_status",
+    "airborne_pause",
+    "airborne_stop",
+)
+
+
+class McpState:
+    """Shared MCP runtime state."""
+
+    def __init__(self, token: str, session: Session, pause: PauseSwitch) -> None:
+        self.token = token
+        self.session = session
+        self.pause = pause
+        self.last_frame: FrameInput | None = None
+        self.stopped = False
+
+
+def handle_tool(state: McpState, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Run one MCP tool through the privacy filter and safety gate."""
+
+    if name not in TOOLS:
+        return {"error": f"unknown tool {name}"}
+    if name == "airborne_status":
+        return {
+            "paused": state.pause.paused(),
+            "stopped": state.stopped,
+            "budget": state.session.budget.snapshot(),
+        }
+    if name == "airborne_pause":
+        state.pause.pause()
+        return {"paused": True}
+    if name == "airborne_stop":
+        state.stopped = True
+        state.pause.pause()
+        return {"stopped": True}
+    if name == "airborne_screenshot":
+        if state.pause.paused() or state.last_frame is None:
+            return {"protected": True, "image": None}
+        result = filter_payload(state.last_frame, run_ocr=False)
+        return {"protected": result.protected, "bytes": len(result.image_png)}
+    if name == "airborne_do":
+        if state.pause.paused() or state.stopped:
+            return {"commands": []}
+        text = str(arguments.get("text") or "")
+        decision = classify(text)
+        if decision.verdict == "block":
+            return {"commands": [], "blocked": decision.reason}
+        commands = state.session.run(text, state.last_frame)
+        return {"commands": commands}
+    return {"error": "unhandled"}
+
+
+def serve_mcp(host: str, port: int, state: McpState) -> ThreadingHTTPServer:
+    """Bind the MCP HTTP server to loopback only."""
+
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        raise ValueError("MCP binds to localhost only")
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            auth = self.headers.get("Authorization", "")
+            if auth != f"Bearer {state.token}":
+                self.send_response(401)
+                self.end_headers()
+                return
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length) or b"{}")
+            tool = str(body.get("tool") or "")
+            arguments = dict(body.get("arguments") or {})
+            result = handle_tool(state, tool, arguments)
+            payload = json.dumps(result).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A003
+            return
+
+    return ThreadingHTTPServer((host, port), Handler)

@@ -8,6 +8,8 @@ are refused. Environment proxies are ignored so traffic cannot be diverted.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -131,6 +133,14 @@ class EgressGuard:
         """POST a URL through the allowlist."""
 
         return self.request("POST", url, **kwargs)
+
+    @contextmanager
+    def stream(self, method: str, url: str, **kwargs: Any) -> Iterator[httpx.Response]:
+        """Stream a response after the allowlist check."""
+
+        self.check_url(url)
+        with self._client.stream(method, url, **kwargs) as response:
+            yield response
 
     def _deny(self, url: str, reason: str) -> None:
         parsed = urlparse(url)

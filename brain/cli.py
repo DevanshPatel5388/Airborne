@@ -1,4 +1,4 @@
-"""Airborne command line. Milestone 1 exposes version and egress policy."""
+"""Airborne command line."""
 
 from __future__ import annotations
 
@@ -6,32 +6,99 @@ import argparse
 import sys
 
 from brain import __version__
+from brain.audit import AuditLog
 from brain.config import load_config
 from brain.net.egress import guard_from_config
+from brain.pause import PauseSwitch
+from brain.replay.log import replay
+from brain.wizard import run_wizard
+
+PAUSE = PauseSwitch()
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the Airborne CLI.
-
-    Args:
-        argv: Optional argument list. Defaults to sys.argv[1:].
-
-    Returns:
-        Process exit code.
-    """
+    """Run the Airborne CLI."""
 
     parser = argparse.ArgumentParser(prog="airborne", description="Airborne voice and screen agent")
     parser.add_argument("--version", action="store_true", help="Print the package version")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("doctor", help="Show config and the current network allowlist")
+    setup = sub.add_parser("setup", help="First-run provider wizard")
+    setup.add_argument("--provider")
+    setup.add_argument("--planner-model")
+    setup.add_argument("--decision-model")
+    setup.add_argument("--base-url", default="")
+    sub.add_parser("pause", help="Pause capture and actions")
+    sub.add_parser("resume", help="Resume after pause")
+    sub.add_parser("replay", help="Print timing logs")
+    sub.add_parser("sent", help="Print the What was sent audit log")
+    sub.add_parser("serve", help="Start the local brain server")
+    sub.add_parser("mcp", help="Start the local MCP server")
     args = parser.parse_args(argv)
 
     if args.version:
         print(__version__)
         return 0
-
     if args.command == "doctor":
         return _doctor()
+    if args.command == "setup":
+        interactive = not (args.provider and args.planner_model and args.decision_model)
+        path = run_wizard(
+            provider=args.provider,
+            planner_model=args.planner_model,
+            decision_model=args.decision_model,
+            base_url=args.base_url,
+            interactive=interactive,
+        )
+        print(f"Saved provider settings to {path}")
+        print("API key stored in the OS keychain.")
+        return 0
+    if args.command == "pause":
+        PAUSE.pause()
+        print("Paused: Airborne can't see you")
+        return 0
+    if args.command == "resume":
+        PAUSE.resume()
+        print("Keshav is ready")
+        return 0
+    if args.command == "replay":
+        print(replay())
+        return 0
+    if args.command == "sent":
+        rows = AuditLog().read()
+        print(f"{len(rows)} payloads, {AuditLog().bytes_sent} bytes this process")
+        for row in rows:
+            print(row.get("kind"), row.get("payload"))
+        return 0
+    if args.command == "serve":
+        from brain.serve import start_brain
+
+        server, token, port = start_brain()
+        print(f"Brain listening on 127.0.0.1:{port}")
+        print("Session token is in the local process only; it is not logged.")
+        _ = token
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            server.shutdown()
+        return 0
+    if args.command == "mcp":
+        import secrets
+
+        from brain.mcp.server import McpState, serve_mcp
+        from brain.providers.mock import MockProvider
+        from brain.session import Session
+
+        token = secrets.token_hex(16)
+        pause = PauseSwitch()
+        state = McpState(token, Session(MockProvider(), pause=pause), pause)
+        server = serve_mcp("127.0.0.1", 8766, state)
+        print("MCP listening on 127.0.0.1:8766")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            server.shutdown()
+        return 0
 
     parser.print_help()
     return 0
@@ -56,7 +123,7 @@ def _doctor() -> int:
     print("allowed hosts:")
     for host in sorted(guard.allowed_hosts()):
         print(f"  {host}")
-    print("API keys are read from the OS keychain in a later milestone, never from files.")
+    print("API keys are read from the OS keychain, never from files.")
     guard.close()
     return 0
 

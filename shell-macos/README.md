@@ -1,5 +1,12 @@
 # macOS shell
 
-Milestone 9 adds the Swift menu-bar app (`make app`) using ScreenCaptureKit,
-the Accessibility API, and CGEvent. It will speak the same protocol and theme
-as the Windows shell.
+Swift menu-bar app. Build with Command Line Tools:
+
+```bash
+cd shell-macos
+make app
+open build/Airborne.app
+```
+
+The app uses the same protocol version and blue theme as the Windows shell.
+The companion is named Keshav.

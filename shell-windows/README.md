@@ -1,7 +1,12 @@
 # Windows shell
 
-Milestone 5 adds the Windows 11 tray app: push-to-talk, frame-diff capture,
-Keshav overlay, executor, Esc-twice kill switch, modes, and the pause hotkey.
+Python tray app with push-to-talk, frame-diff capture, Keshav overlay,
+executor, Esc-twice kill switch, modes, and the pause hotkey.
 
-Until then, use `scripts/setup.ps1` and `scripts/run.ps1` to install the brain
-and print the network allowlist.
+```powershell
+.\scripts\setup.ps1
+.\.venv\Scripts\python.exe -m airborne_shell.app
+```
+
+Pause (`Ctrl+Alt+P`) is handled in this process so it still works if the brain
+hangs. Dry-run is the default mode.

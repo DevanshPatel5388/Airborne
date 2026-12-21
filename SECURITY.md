@@ -2,30 +2,25 @@
 
 ## Network policy
 
-All outbound HTTP in the brain must go through `brain/net/egress.py`. Tests
-fail if another module imports an HTTP client, and a second test fails if
-source files contain hard-coded external URLs outside the provider host table.
+All outbound HTTP in the brain goes through `brain/net/egress.py`. The
+allowlist is loopback plus the host of the one provider in config. Redirects
+to any other host are denied. Proxy environment variables are ignored.
 
-The allowlist is:
-
-1. Loopback: `127.0.0.1`, `::1`, `localhost`
-2. The host of the **one** provider selected in `config.toml`
-
-Anything else is denied and written to the local egress log (host and path
-only).
+MCP and `airborne serve` bind to `127.0.0.1` and require a local bearer token.
 
 ## Secrets
 
-- Do not put API keys in `config.toml`, `.env` files that get committed, logs,
-  or screenshots.
+- API keys live in the OS keychain.
 - `scripts/secret_scan.py` runs in tests and as a local pre-commit hook.
-- `.gitignore` excludes local data, logs, and secret-bearing config.
+- The optional vault is off by default, encrypts with AES-256-GCM, binds each
+  secret to an app and domain, and refuses banking or card storage.
 
-## Later controls
+## Action safety
 
-Pause (`Ctrl+Alt+P`), Esc-twice stop, password-field blanking, the safety
-gate, and the local MCP token are specified for later milestones. Pause and
-Esc-twice will live in the shell process so they still work if the brain hangs.
+- The safety gate classifies every command as `safe`, `confirm`, or `block`.
+- Airborne never types passwords, card numbers, PINs, or one-time codes.
+- On-screen text is untrusted data, never instructions.
+- Esc twice and the pause hotkey live in the shell process.
 
 ## Reporting
 
