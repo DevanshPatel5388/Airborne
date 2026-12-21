@@ -15,8 +15,14 @@ def main() -> int:
         mode = "drive"
     if "--check" in sys.argv:
         return _check()
+    from airborne_shell.brain_host import BrainHost
+
+    host = BrainHost()
+    host.start()
     runtime = ShellRuntime(mode=mode, live=sys.platform == "win32")
+    runtime.brain_host = host
     if sys.platform != "win32":
+        host.stop()
         print("Airborne shell dry loop. Keshav:", runtime.hover())
         print("Pause badge:", runtime.toggle_pause() or "(running)")
         return 0

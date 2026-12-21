@@ -76,25 +76,19 @@ def handle_user_text(runtime: ShellRuntime, text: str, link: BrainLink | None) -
     if link is None:
         speak("Keshav is ready")
         return "idle"
-    reply = link.send("user_text", {"text": text})
-    if reply["type"] == "confirm":
-        runtime.pending_confirm = str(reply["payload"].get("line") or "")
+    from airborne_shell.task import run_planned_task
+
+    planned = run_planned_task(runtime, text, link)
+    if planned.stop_reason == "needs approval":
         return "confirm"
-    if reply["type"] == "command":
-        commands = reply["payload"].get("all") or []
-        result = "idle"
-        if commands:
-            for item in commands:
-                line = item[0] if isinstance(item, (list, tuple)) else str(item)
-                if "Free quota used up" in str(line):
-                    runtime.quota_used_up = True
-                    runtime.state = "quota"
-                result = runtime.act(str(line))
-        else:
-            line = str(reply["payload"].get("line") or "")
-            result = runtime.act(line)
-        return result
-    return str(reply["type"])
+    if planned.stop_reason == "blocked":
+        return "block"
+    if planned.stop_reason == "paused":
+        return "paused"
+    if any("Free quota used up" in step.command for step in planned.steps):
+        runtime.quota_used_up = True
+        runtime.state = "quota"
+    return planned.stop_reason or "done"
 
 
 def send_talk(runtime: ShellRuntime, audio: bytes, link: BrainLink | None) -> str:
