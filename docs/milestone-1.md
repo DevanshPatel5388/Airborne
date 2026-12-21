@@ -23,4 +23,4 @@ Windows PowerShell:
 
 ## Next
 
-Wait for review, then Milestone 2: the privacy pipeline.
+Milestone 2 added the privacy pipeline. See `docs/milestone-2.md`.

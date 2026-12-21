@@ -31,6 +31,11 @@ auto_pause = true
 screenshots_in_logs = false
 retention_hours = 24
 cloud_speech = false
+redact_ocr = true
+redact_text = true
+blocklist_enabled = true
+# Optional override. Empty uses the packaged brain/privacy/blocklist.toml.
+blocklist_file = ""
 
 [speech]
 stt = "os"

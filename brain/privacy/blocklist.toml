@@ -1,0 +1,46 @@
+# Editable sensitive-app and site blocklist.
+# Match is case-insensitive against window title, app name, URL, and domain.
+# When a match is focused or visible, the frame becomes a Protected placeholder.
+
+apps = [
+  "1Password",
+  "Bitwarden",
+  "KeePass",
+  "KeePassXC",
+  "LastPass",
+  "Dashlane",
+  "Windows Security",
+  "Credential Manager",
+  "Keychain Access",
+]
+
+keywords = [
+  "password manager",
+  "bank",
+  "credit union",
+  "interac",
+  "paypal",
+  "wise",
+  "wealthsimple",
+  "questrade",
+  "brokerage",
+  "broker",
+  "wallet",
+  "metamask",
+  "ledger live",
+  "coinbase",
+  "canada revenue",
+  "cra-arc",
+  "tax portal",
+  "irs.gov",
+]
+
+domains = [
+  "paypal.com",
+  "wise.com",
+  "wealthsimple.com",
+  "interac.ca",
+  "coinbase.com",
+  "canada.ca",
+  "irs.gov",
+]

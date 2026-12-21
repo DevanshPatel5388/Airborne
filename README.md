@@ -4,9 +4,9 @@ Airborne is a voice and screen agent. You talk, it watches the screen, and it
 acts with the mouse and keyboard. A local brain plans; a native shell captures
 the screen and runs commands. The companion cursor on screen is named **Keshav**.
 
-This tree is at **Milestone 1**: repository layout, the versioned JSON protocol,
-default `config.toml`, and a single-provider network allowlist. Screen capture,
-the planner, speech, and the Windows tray app land in later milestones.
+This tree is at **Milestone 2**: the local privacy pipeline sits on top of the
+Milestone 1 scaffold, protocol, and single-provider network allowlist. Screen
+capture, the planner, speech, and the Windows tray app land in later milestones.
 
 Inspired by the open-source Freefall project (MIT).
 
@@ -51,15 +51,17 @@ python3 -m venv .venv
 .venv/bin/python -m brain.cli doctor
 ```
 
-## What Milestone 1 includes
+## What is in the tree now
 
 | Path | Role |
 | --- | --- |
 | `brain/net/egress.py` | Only module allowed to make HTTP calls |
 | `brain/net/provider_hosts.py` | Hostnames for OpenAI, Anthropic, Gemini, OpenRouter |
+| `brain/privacy/` | Blank password fields, block sensitive apps, redact secrets |
+| `brain/privacy/blocklist.toml` | Editable app, keyword, and domain blocklist |
 | `protocol/` | Version 1 JSON envelope and message types |
 | `config.toml` | Provider names, models, budget, hotkeys. No API keys |
-| `tests/` | Allowlist, URL scan, network-import scan, secret scan |
+| `tests/` | Allowlist scans plus privacy tests with fake cards, keys, and IBANs |
 
 Until you set `provider.name` in `config.toml`, the allowlist is only
 `127.0.0.1`, `::1`, and `localhost`.

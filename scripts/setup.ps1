@@ -37,4 +37,5 @@ Write-Host "Running tests"
 & $VenvPython -m pytest
 & $VenvPython scripts\secret_scan.py
 
+Write-Host "Optional: install Tesseract OCR and keep tesseract.exe on PATH for live frame redaction."
 Write-Host "Setup complete. Next: .\scripts\run.ps1"

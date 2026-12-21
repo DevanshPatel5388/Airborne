@@ -3,16 +3,24 @@
 Airborne is built so that screen, voice, and text stay on your machine except
 for the one AI provider you choose.
 
-## What Milestone 1 does today
+## What the privacy pipeline does today
 
-- No screen capture, microphone, or clipboard access is implemented yet.
-- No payload is sent to any AI provider.
-- `brain/net/egress.py` already enforces the destination rule that later
-  milestones must use: loopback (`127.0.0.1`, `::1`, `localhost`) plus the
-  host of the single provider named in `config.toml`.
-- If no provider is selected, every non-loopback host is blocked.
-- Redirects to a different host are blocked.
-- HTTP proxy environment variables are ignored.
+Every frame and text payload is meant to pass through `brain.privacy.filter_payload`
+before it can reach a provider or a local log:
+
+- Password and secure fields (`IsPassword`, `AXSecureTextField`) are blanked
+  on the frame, and their values are stripped from accessibility text.
+- If a blocklisted app or site is focused or visible, the whole frame becomes
+  a black **Protected** placeholder and actions in that window pause.
+- Local OCR (Tesseract when installed) plus regexes redact card numbers
+  (Luhn), CVV, IBAN, SIN/SSN, one-time codes, API keys, JWTs, private keys,
+  and values next to words such as password, PIN, and account number.
+- The same text redaction applies to accessibility text, clipboard contents
+  (only when a paste command is issued), per-app notes, and tool output.
+- Private mode keeps only the chosen app's windows.
+
+No screen capture or provider client is wired yet. The pipeline is tested with
+synthetic frames.
 
 ## What will be sent later
 
