@@ -1,0 +1,35 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg
+
+# Local runtime data, logs, and secrets
+.env
+.env.*
+!.env.example
+config.local.toml
+*.pem
+*.key
+secrets/
+logs/
+*.jsonl
+data/
+.airborne/
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Editors
+.idea/
+.vscode/
+*.swp

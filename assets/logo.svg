@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Airborne">
+  <rect width="64" height="64" rx="14" fill="#0B1220"/>
+  <path d="M10 36 L54 14 L38 50 L30 34 Z" fill="#2563EB"/>
+  <path d="M30 34 L54 14 L38 28 Z" fill="#38BDF8"/>
+  <path d="M30 34 L38 50 L34 36 Z" fill="#1E40AF"/>
+</svg>

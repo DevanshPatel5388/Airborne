@@ -1,0 +1,44 @@
+# Airborne default configuration.
+# Provider and model names live here. API keys never do: they belong in the OS keychain.
+# Copy values into the local data folder at runtime; do not put secrets in this file.
+
+[provider]
+# Empty until first-run setup. Allowed names: openai, anthropic, gemini, openrouter, openai-compatible.
+name = ""
+planner_model = ""
+decision_model = ""
+# Used only when name = "openai-compatible". Host of this URL is the only extra allowed destination.
+base_url = ""
+
+[budget]
+per_task_usd = 0.50
+currency = "USD"
+
+[capture]
+max_edge_px = 1024
+jpeg_quality = 70
+max_fps = 2
+send_changed_frames_only = true
+crop_active_window = true
+
+[hotkeys]
+push_to_talk = "ctrl+space"
+pause = "ctrl+alt+p"
+private_mode = "ctrl+alt+m"
+
+[privacy]
+auto_pause = true
+screenshots_in_logs = false
+retention_hours = 24
+cloud_speech = false
+
+[speech]
+stt = "os"
+tts = "os"
+
+[mode]
+default = "dry-run"
+
+[theme]
+follow_os = true
+companion_name = "Keshav"
