@@ -19,9 +19,14 @@ if (Test-Path $Data) {
     Remove-Item -Recurse -Force $Data
 }
 
-foreach ($name in @("provider-api-key", "gemini", "groq", "openrouter", "cloudflare")) {
-    cmdkey /delete:"Airborne" 2>$null | Out-Null
-    cmdkey /delete:$name 2>$null | Out-Null
+$listed = cmdkey /list
+foreach ($line in $listed) {
+    if ($line -match "Target:\s*(.+)$") {
+        $target = $Matches[1].Trim()
+        if ($target -match "Airborne|gemini|groq|openrouter|cloudflare|provider-api-key") {
+            cmdkey /delete:$target 2>$null | Out-Null
+        }
+    }
 }
 
 $Shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Airborne.lnk"

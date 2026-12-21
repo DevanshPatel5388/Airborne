@@ -339,10 +339,18 @@ def build_window(controller: ShellController):
         lambda: open_skills(window, controller.runtime)
     )
     footer_buttons["Logs"].clicked.connect(lambda: open_logs(window))
-    footer_buttons["Setup"].clicked.connect(lambda: open_wizard(window))
+    def open_setup() -> None:
+        open_wizard(window)
+        host = getattr(controller.runtime, "brain_host", None)
+        if host is not None:
+            host.reload()
+
+    footer_buttons["Setup"].clicked.connect(open_setup)
     footer_buttons["Help"].clicked.connect(open_help)
     QShortcut(QKeySequence("Ctrl+,"), window, activated=lambda: open_settings(window))
     window.refresh = refresh  # type: ignore[attr-defined]
+    window.start_task = start_task  # type: ignore[attr-defined]
+    window.choose_mode = choose_mode  # type: ignore[attr-defined]
     window.pill = pill  # type: ignore[attr-defined]
     window.plan = plan  # type: ignore[attr-defined]
     window.task_input = task  # type: ignore[attr-defined]

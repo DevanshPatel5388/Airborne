@@ -24,8 +24,8 @@ class BrainHost:
 
         self.server, self.token, self.port = start_brain()
         data = data_dir()
-        (data / "session.token").write_text(self.token, encoding="utf-8")
-        (data / "session.port").write_text(str(self.port), encoding="utf-8")
+        _write_secret(data / "session.token", self.token)
+        _write_secret(data / "session.port", str(self.port))
         (data / "airborne.pid").write_text(str(os.getpid()), encoding="utf-8")
 
     def alive(self) -> bool:
@@ -66,3 +66,25 @@ class BrainHost:
         pid_path = data_dir() / "airborne.pid"
         if pid_path.exists():
             pid_path.unlink()
+
+
+def _write_secret(path, value: str) -> None:
+    """Write a session file and restrict it to the current user."""
+
+    import os
+    import stat
+    import subprocess
+    import sys
+
+    path.write_text(value, encoding="utf-8")
+    if sys.platform == "win32":
+        user = os.environ.get("USERNAME") or ""
+        if user:
+            subprocess.run(
+                ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        return
+    path.chmod(stat.S_IRUSR | stat.S_IWUSR)

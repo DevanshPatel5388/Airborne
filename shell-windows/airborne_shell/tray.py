@@ -11,7 +11,7 @@ from airborne_shell.runtime import ShellRuntime
 from airborne_shell.window import build_window
 
 
-def run_tray(runtime: ShellRuntime) -> int:
+def run_tray(runtime: ShellRuntime, *, smoke_ms: int = 0) -> int:
     """Show the main window, tray icon, and Keshav overlay."""
 
     from PySide6.QtCore import Qt, QTimer
@@ -42,7 +42,7 @@ def run_tray(runtime: ShellRuntime) -> int:
     window.show()
     from brain.settings_store import user_config_path
 
-    if not user_config_path().exists():
+    if smoke_ms <= 0 and not user_config_path().exists():
         from airborne_shell.settings_ui import open_wizard
 
         open_wizard(window)
@@ -57,7 +57,7 @@ def run_tray(runtime: ShellRuntime) -> int:
     def start_from_tray() -> None:
         text = window.task_input.text().strip()
         if text:
-            controller.start_task(text)
+            window.start_task()
             window.refresh()
         else:
             window.show()
@@ -69,10 +69,7 @@ def run_tray(runtime: ShellRuntime) -> int:
     for mode in ("dry-run", "guide", "drive", "background"):
         menu.addAction(
             mode,
-            lambda checked=False, value=mode: (
-                controller.set_mode(value),
-                window.refresh(),
-            ),
+            lambda checked=False, value=mode: window.choose_mode(value),
         )
     from airborne_shell.skills_ui import open_logs, open_skills
 
@@ -82,7 +79,13 @@ def run_tray(runtime: ShellRuntime) -> int:
     from airborne_shell.settings_ui import open_settings, open_wizard
 
     menu.addAction("Settings", lambda: open_settings(window))
-    menu.addAction("Getting started", lambda: open_wizard(window))
+    def open_setup() -> None:
+        open_wizard(window)
+        host = getattr(runtime, "brain_host", None)
+        if host is not None:
+            host.reload()
+
+    menu.addAction("Getting started", open_setup)
     menu.addAction("Quit", app.quit)
     tray.setContextMenu(menu)
 
@@ -160,10 +163,13 @@ def run_tray(runtime: ShellRuntime) -> int:
         label.setStyleSheet(
             f"color: #E6EEFF; background: {motion.colour()}; padding: 6px; border-radius: 8px;"
         )
+        near = abs(point.x() - x) < 48 and abs(point.y() - y) < 48
         if motion.bubble:
             label.setText(motion.bubble)
+        elif near:
+            label.setText(f"Keshav · {motion.state}")
         else:
-            label.setText("Keshav")
+            label.setText("")
         if motion.ripple:
             label.setStyleSheet(
                 "color: #E6EEFF; background: #38BDF8; padding: 8px; border: 2px solid #E6EEFF;"
@@ -180,6 +186,8 @@ def run_tray(runtime: ShellRuntime) -> int:
     worker.start()
 
     def shutdown() -> None:
+        runtime.running = False
+        controller.recorder.stop()
         overlay.close()
         window.close()
         tray.hide()
@@ -205,4 +213,6 @@ def run_tray(runtime: ShellRuntime) -> int:
             original_close(event)
 
     window.closeEvent = close_event  # type: ignore[method-assign]
+    if smoke_ms > 0:
+        QTimer.singleShot(smoke_ms, app.quit)
     return app.exec()

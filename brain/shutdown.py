@@ -53,7 +53,17 @@ def stop_airborne() -> str:
     if not process_is_airborne(pid):
         return "pid file does not belong to Airborne"
     try:
-        os.kill(pid, signal.SIGTERM)
+        if sys.platform == "win32":
+            import subprocess
+
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        else:
+            os.kill(pid, signal.SIGTERM)
     except OSError:
         _cleanup_files()
         return "Airborne is not running"
@@ -72,9 +82,15 @@ def _windows_command(pid: int) -> bool:
     import subprocess
 
     result = subprocess.run(
-        ["wmic", "process", "where", f"ProcessId={pid}", "get", "CommandLine"],
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            f"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine",
+        ],
         capture_output=True,
         text=True,
         check=False,
     )
-    return "airborne" in (result.stdout or "").lower()
+    text = (result.stdout or "").lower()
+    return "airborne" in text or "airborne_shell" in text

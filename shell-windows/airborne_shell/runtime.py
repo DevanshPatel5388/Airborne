@@ -39,6 +39,7 @@ class ShellRuntime:
         self.last_window_title = ""
         self.last_image: bytes | None = None
         self.last_transcript = ""
+        self.running = True
 
     def toggle_private_mode(self) -> None:
         """Ctrl+Alt+M: keep capture inside the focused app."""

@@ -59,7 +59,10 @@ class ShellController:
     def toggle_pause(self) -> str:
         """Pause or resume capture, audio, and commands."""
 
-        return self.runtime.toggle_pause()
+        badge = self.runtime.toggle_pause()
+        if self.runtime.pause.paused:
+            self.recorder.stop()
+        return badge
 
     def stop_task(self) -> None:
         """Esc-twice / Stop: drop the current task."""
@@ -67,6 +70,7 @@ class ShellController:
         self.runtime.executor.kill()
         self.runtime.pending_confirm = None
         self.runtime.state = "idle"
+        self.last_run.remaining = []
         self.events.append("Stopped")
 
     def set_mode(self, mode: str) -> bool:

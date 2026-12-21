@@ -27,7 +27,7 @@ def main() -> int:
     host.start()
     runtime = ShellRuntime(mode=mode, live=sys.platform == "win32")
     runtime.brain_host = host
-    if sys.platform != "win32":
+    if sys.platform != "win32" and "--ui" not in sys.argv:
         host.stop()
         print("Airborne shell dry loop. Keshav:", runtime.hover())
         print("Pause badge:", runtime.toggle_pause() or "(running)")
@@ -37,7 +37,8 @@ def main() -> int:
     except Exception as exc:
         print(f"Tray UI unavailable: {exc}")
         return 1
-    return run_tray(runtime)
+    smoke_ms = 400 if "--smoke" in sys.argv else 0
+    return run_tray(runtime, smoke_ms=smoke_ms)
 
 
 def _check() -> int:
