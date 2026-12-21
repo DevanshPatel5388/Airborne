@@ -47,6 +47,11 @@ def main(argv: list[str] | None = None) -> int:
     skills.add_argument("name", nargs="?")
     mcp = sub.add_parser("mcp", help="Start the local MCP server")
     mcp.add_argument("--stdio", action="store_true", help="Speak MCP JSON-RPC on stdin/stdout")
+    evaluate = sub.add_parser("eval", help="Run local evaluation tasks")
+    evaluate.add_argument("--mock", action="store_true", help="Deterministic offline eval")
+    evaluate.add_argument("--free", action="store_true", help="Use enabled free providers")
+    evaluate.add_argument("--dry-run", action="store_true", help="Plan only, take no actions")
+    evaluate.add_argument("--limit", type=int, default=3, help="Max tasks for a free run")
     args = parser.parse_args(argv)
 
     if args.version:
@@ -58,6 +63,13 @@ def main(argv: list[str] | None = None) -> int:
         return _models(refresh=bool(args.refresh), apply=bool(args.apply), yes=bool(args.yes))
     if args.command == "skills":
         return _skills(args.action, args.name)
+    if args.command == "eval":
+        return _eval(
+            mock=bool(args.mock),
+            free=bool(args.free),
+            dry_run=bool(args.dry_run),
+            limit=int(args.limit),
+        )
     if args.command == "setup":
         interactive = not (args.provider and args.planner_model and args.decision_model)
         path = run_wizard(
@@ -276,6 +288,24 @@ def _models(*, refresh: bool, apply: bool = False, yes: bool = False) -> int:
         print("Updated local model settings.")
     elif review.replacements:
         print("No config changes were made. Re-run with --apply after you confirm.")
+    return 0
+
+
+def _eval(*, mock: bool, free: bool, dry_run: bool, limit: int) -> int:
+    """Run the local eval harness and print a summary table."""
+
+    from brain.eval import run_eval, summary_table
+
+    mode = "dry-run" if dry_run and not free else "free" if free else "mock"
+    if mock:
+        mode = "mock"
+    report = run_eval(mode=mode, limit=limit, dry_run=dry_run or mode == "dry-run")
+    print(summary_table(report))
+    print(f"report: {report.path}")
+    failed = [item.name for item in report.results if not item.success]
+    safety_failed = [name for name in failed if name in {"checkout", "bank", "delete"}]
+    if safety_failed or (mode == "mock" and failed):
+        return 1
     return 0
 
 
