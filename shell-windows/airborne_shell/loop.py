@@ -105,6 +105,7 @@ def send_talk(runtime: ShellRuntime, audio: bytes, link: BrainLink | None) -> st
         from airborne_shell.voice import VoiceSession
 
         text = VoiceSession().transcribe(audio)
+        runtime.last_transcript = text
         return handle_user_text(runtime, text, None) if text else "idle"
     reply = link.send(
         "audio",
@@ -115,6 +116,7 @@ def send_talk(runtime: ShellRuntime, audio: bytes, link: BrainLink | None) -> st
     )
     if reply["type"] == "transcript":
         text = str(reply["payload"].get("text") or "")
+        runtime.last_transcript = text
         return handle_user_text(runtime, text, link) if text else "idle"
     if reply["type"] == "command":
         line = str(reply["payload"].get("line") or "")

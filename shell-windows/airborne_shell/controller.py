@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from airborne_shell.loop import _connect, handle_user_text, send_talk
 from airborne_shell.runtime import ShellRuntime
-from airborne_shell.task import TaskRun, run_planned_task
+from airborne_shell.task import TaskRun, continue_plan, run_planned_task
 from airborne_shell.voice import record_seconds
 
 
@@ -17,6 +17,9 @@ class ShellController:
         self.last_transcript = ""
         self.events: list[str] = []
         self.drive_notice_seen = False
+        self.last_error = ""
+        self.last_fix = ""
+        self.requests_used = 0
 
     def start_task(self, text: str) -> TaskRun:
         """Plan and run ``text`` through the same path as a spoken task."""
@@ -37,6 +40,12 @@ class ShellController:
             self.runtime.state = "error"
         elif self.last_run.stop_reason == "done":
             self.runtime.state = "done"
+        elif self.last_run.stop_reason == "brain unavailable":
+            self._fail("offline")
+        if any("Free quota used up" in step.command for step in self.last_run.steps):
+            self.runtime.quota_used_up = True
+            self._fail("quota")
+        self.requests_used += 1
         return self.last_run
 
     def toggle_pause(self) -> str:
@@ -64,7 +73,19 @@ class ShellController:
         self.drive_notice_seen = True
 
     def approve(self) -> str:
-        return self.runtime.approve()
+        command = self.runtime.pending_confirm
+        result = self.runtime.approve()
+        if command:
+            for step in self.last_run.steps:
+                if step.command == command and step.status == "waiting":
+                    step.status = "done"
+                    step.verdict = "safe"
+        if self.last_run.remaining:
+            continue_plan(self.runtime, self.last_run, self.last_run.remaining)
+            if self.last_run.stop_reason == "done":
+                self.runtime.state = "done"
+        self.events.append("Allowed once")
+        return result
 
     def deny(self) -> None:
         self.runtime.pending_confirm = None
@@ -82,8 +103,23 @@ class ShellController:
         finally:
             if link is not None:
                 link.close()
-        self.last_transcript = self.last_transcript or result
+        spoken = getattr(self.runtime, "last_transcript", "") or ""
+        if spoken:
+            self.last_transcript = spoken
+        elif result not in {"idle", "paused", "confirm", "block", "done"}:
+            self.last_transcript = result
         return result
+
+    def remember(self, name: str) -> TaskRun:
+        """Save the last confirmed task as a skill. Replay uses zero AI calls."""
+
+        return self.start_task(f"remember this as {name}")
+
+    def _fail(self, kind: str) -> None:
+        from brain.friendly import friendly_error
+
+        self.last_error, self.last_fix = friendly_error(kind)
+        self.runtime.state = "quota" if kind == "quota" else "error"
 
     def submit_text(self, text: str) -> str:
         """Typed fallback used by the older loop path."""

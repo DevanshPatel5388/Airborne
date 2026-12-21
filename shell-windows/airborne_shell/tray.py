@@ -154,7 +154,6 @@ def run_tray(runtime: ShellRuntime) -> int:
             label.setStyleSheet(
                 "color: #E6EEFF; background: #38BDF8; padding: 8px; border: 2px solid #E6EEFF;"
             )
-        window.refresh()
 
     timer = QTimer()
     timer.timeout.connect(window.refresh)

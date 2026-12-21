@@ -38,6 +38,7 @@ class ShellRuntime:
         self.last_nodes: list[AccessibleNode] = []
         self.last_window_title = ""
         self.last_image: bytes | None = None
+        self.last_transcript = ""
 
     def toggle_private_mode(self) -> None:
         """Ctrl+Alt+M: keep capture inside the focused app."""

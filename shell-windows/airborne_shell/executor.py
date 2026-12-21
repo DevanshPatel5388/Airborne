@@ -32,13 +32,18 @@ class Executor:
         if decision.verdict == "confirm" and not approved:
             self.actions.append(f"confirm:{command}")
             return "confirm"
-        if self.mode in {"dry-run", "guide"}:
+        if self.mode == "dry-run":
             self.actions.append(f"preview:{command}")
             return "preview"
+        if self.mode == "guide":
+            self.actions.append(f"point:{command}")
+            if self.live:
+                _point(command)
+            return "guide"
         if self.mode == "background":
             self.actions.append(f"background:{command}")
             if self.live:
-                _drive(command)
+                _background(command)
             return "background"
         self.actions.append(f"drive:{command}")
         if self.live:
@@ -52,6 +57,48 @@ class Executor:
         self.actions.append("kill")
         if self.live:
             _release_all()
+
+
+def _point(command: str) -> None:
+    """Guide mode moves the pointer and does not click or type."""
+
+    parts = command.split()
+    if len(parts) < 3 or parts[0] not in {"click", "double", "right", "move", "point"}:
+        return
+    try:
+        from pynput.mouse import Controller as MouseController
+
+        MouseController().position = (int(parts[1]), int(parts[2]))
+    except Exception:
+        return
+
+
+def _background(command: str) -> None:
+    """Act without taking the foreground when the control can be invoked."""
+
+    if command.split()[:1] in (["open"], ["switch"], ["close"]):
+        _drive(command)
+        return
+    label = ""
+    if '"' in command:
+        label = command.split('"', 2)[1]
+    if label and _invoke_named(label):
+        return
+    _drive(command)
+
+
+def _invoke_named(label: str) -> bool:
+    try:
+        from pywinauto import Desktop
+    except Exception:
+        return False
+    try:
+        window = Desktop(backend="uia").get_active()
+        control = window.child_window(title=label)
+        control.invoke()
+        return True
+    except Exception:
+        return False
 
 
 def _drive(command: str) -> None:

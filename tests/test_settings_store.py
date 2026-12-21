@@ -17,3 +17,6 @@ def test_settings_round_trip(tmp_path, monkeypatch) -> None:
     assert loaded.max_requests_per_task == 12
     assert loaded.default_mode == "guide"
     assert loaded.gemini_model == "gemini-2.5-flash"
+    assert "privacy.blocklist_file" in values
+    assert "free.limits.gemini" in values
+    assert "capture.crop_active_window" in values
