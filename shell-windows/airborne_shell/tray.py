@@ -113,12 +113,24 @@ def run_tray(runtime: ShellRuntime) -> int:
     ask.returnPressed.connect(submit)
 
     def _open_settings(parent: QWidget) -> None:
+        from brain.skills import list_skills
+        from PySide6.QtWidgets import QListWidget, QTabWidget
+
         dialog = QDialog(parent)
         dialog.setWindowTitle("Airborne settings")
         box = QVBoxLayout(dialog)
-        contact = QCheckBox("Redact email addresses and phone numbers", dialog)
+        tabs = QTabWidget(dialog)
+        privacy = QWidget(dialog)
+        privacy_box = QVBoxLayout(privacy)
+        contact = QCheckBox("Redact email addresses and phone numbers", privacy)
         contact.setChecked(contact_info_enabled())
-        box.addWidget(contact)
+        privacy_box.addWidget(contact)
+        skills = QListWidget(dialog)
+        for name in list_skills():
+            skills.addItem(name)
+        tabs.addTab(privacy, "Privacy")
+        tabs.addTab(skills, "Skills")
+        box.addWidget(tabs)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save, dialog)
         buttons.accepted.connect(dialog.accept)
         box.addWidget(buttons)

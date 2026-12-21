@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("replay", help="Print timing logs")
     sub.add_parser("sent", help="Print the What was sent audit log")
     sub.add_parser("serve", help="Start the local brain server")
+    skills = sub.add_parser("skills", help="List, show, or delete local skills")
+    skills.add_argument("action", choices=["list", "show", "delete"])
+    skills.add_argument("name", nargs="?")
     mcp = sub.add_parser("mcp", help="Start the local MCP server")
     mcp.add_argument("--stdio", action="store_true", help="Speak MCP JSON-RPC on stdin/stdout")
     args = parser.parse_args(argv)
@@ -48,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
         return _doctor()
     if args.command == "models":
         return _models(refresh=bool(args.refresh))
+    if args.command == "skills":
+        return _skills(args.action, args.name)
     if args.command == "setup":
         interactive = not (args.provider and args.planner_model and args.decision_model)
         path = run_wizard(
@@ -174,6 +179,29 @@ def _doctor() -> int:
         print(f"  {host}")
     print("API keys are read from the OS keychain, never from files.")
     guard.close()
+    return 0
+
+
+def _skills(action: str, name: str | None) -> int:
+    """List, show, or delete a local skill. Replay never calls a model."""
+
+    from brain.skills import delete_skill, list_skills, load_skill
+
+    if action == "list":
+        for item in list_skills():
+            print(item)
+        return 0
+    if not name:
+        print("skill name required")
+        return 1
+    if action == "show":
+        skill = load_skill(name)
+        print(skill["name"])
+        for step in skill["steps"]:
+            print(step)
+        return 0
+    delete_skill(name)
+    print(f"deleted {name}")
     return 0
 
 

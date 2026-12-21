@@ -36,6 +36,7 @@ class Session:
         self.plan_cache: dict[str, list[tuple[str, str]]] = {}
         self.saved_requests = 0
         self.last_frame_hash = ""
+        self.last_commands: list[str] = []
 
     def run(
         self,
@@ -57,6 +58,9 @@ class Session:
             ]
         if hasattr(self.provider, "paused"):
             self.provider.paused = False  # type: ignore[attr-defined]
+        skill_commands = self._skill_turn(request)
+        if skill_commands is not None:
+            return skill_commands
         self.gate.reset()
         safe_frame = frame
         protected = False
@@ -136,7 +140,31 @@ class Session:
                 for item in commands
                 if item[0].startswith(("scroll", "press", "wait", "say", "done"))
             ] or [('say "Free quota used up for now"', "safe")]
+        self.last_commands = [line for line, _verdict in commands]
         return commands
+
+    def _skill_turn(self, request: str) -> list[tuple[str, str]] | None:
+        from brain.skills import fill_skill, match_skill, remember_name, replay_steps, save_skill
+
+        name = remember_name(request)
+        if name:
+            if not self.last_commands:
+                return [('say "There is no command sequence to remember."', "safe")]
+            from brain.skills import _safe_step
+
+            save_skill(name, [_safe_step(step) for step in self.last_commands])
+            self.saved_requests += 1
+            return [(f'say "Remembered {name}."', "safe")]
+        skill = match_skill(request)
+        if skill is None:
+            return None
+        steps = fill_skill(
+            [str(item) for item in skill["steps"]],
+            request,
+            [str(item) for item in skill["params"]],
+        )
+        self.saved_requests += 1
+        return replay_steps(steps)
 
     def _instant_only(self, request: str) -> bool:
         from brain.planner.instant import parse_instant
