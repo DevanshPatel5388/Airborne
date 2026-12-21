@@ -9,7 +9,9 @@ from brain.privacy.pipeline import filter_payload
 from brain.privacy.types import AccessibleNode, FrameInput
 from brain.safety.gate import classify
 
+from airborne_shell.a11y import snapshot as a11y_snapshot
 from airborne_shell.capture import CaptureBackend, grab_windows
+from airborne_shell.desktop import snapshot as desktop_snapshot
 from airborne_shell.executor import Executor
 from airborne_shell.keshav import describe
 from airborne_shell.pause import ShellPause
@@ -29,6 +31,11 @@ class ShellRuntime:
         self.auto_pause = True
         self.last_safe_frame: bytes | None = None
         self.pending_confirm: str | None = None
+        self.last_scroll: str | None = None
+
+    def set_mode(self, mode: str) -> None:
+        if mode in {"dry-run", "background", "drive", "guide"}:
+            self.executor.mode = mode
 
     def sync_pause(self) -> None:
         if self.shared_pause.paused() and not self.pause.paused:
@@ -55,9 +62,14 @@ class ShellRuntime:
         nodes: list[AccessibleNode] | None = None,
     ) -> bytes | None:
         self.sync_pause()
+        desktop = desktop_snapshot()
+        window_title = window_title or desktop.window.title
+        app_name = app_name or desktop.window.app_name
+        if nodes is None:
+            nodes = a11y_snapshot() if self.live else []
         if frame is None and self.live:
             try:
-                frame = grab_windows()
+                frame = grab_windows(crop=desktop.window.bounds)
             except Exception:
                 frame = None
         raw = self.capture.grab(enabled=self.pause.capture_on, frame=frame)
@@ -83,6 +95,7 @@ class ShellRuntime:
                 app_name=app_name,
                 url=url,
                 nodes=nodes,
+                windows=desktop.windows,
             ),
             run_ocr=True,
         )
@@ -94,6 +107,8 @@ class ShellRuntime:
         if self.pause.paused:
             self.state = "paused"
             return "paused"
+        if command in {"again", "a little more"} and self.last_scroll:
+            command = self.last_scroll
         decision = classify(command)
         if decision.verdict == "block":
             self.state = "error"
@@ -105,6 +120,8 @@ class ShellRuntime:
         self.pending_confirm = None
         self.state = "working"
         result = self.executor.run(command, paused=False, approved=approved)
+        if command.startswith("scroll"):
+            self.last_scroll = command
         self.state = "done"
         return result
 

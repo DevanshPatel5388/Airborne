@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from dataclasses import dataclass, field
 
 from brain.safety.gate import classify
@@ -53,8 +55,12 @@ def _drive(command: str) -> None:
     if not parts:
         return
     verb = parts[0]
+    if verb == "open":
+        _open_target(command.split(" ", 1)[1].strip().strip('"'))
+        return
     try:
         from pynput.keyboard import Controller as KeyController
+        from pynput.keyboard import Key
         from pynput.mouse import Button
         from pynput.mouse import Controller as MouseController
     except Exception:
@@ -62,15 +68,53 @@ def _drive(command: str) -> None:
     mouse = MouseController()
     keyboard = KeyController()
     if verb == "click":
+        if len(parts) >= 3:
+            mouse.position = (int(parts[1]), int(parts[2]))
         mouse.click(Button.left, 1)
     elif verb == "scroll" and len(parts) >= 5:
         mouse.scroll(int(parts[3]), int(parts[4]))
     elif verb == "press" and len(parts) >= 2:
-        keyboard.press(parts[1])
-        keyboard.release(parts[1])
+        _press_combo(keyboard, Key, parts[1])
     elif verb == "type":
         text = command.split(" ", 1)[1].strip().strip('"')
         keyboard.type(text)
+    elif verb == "drag" and len(parts) >= 5:
+        mouse.position = (int(parts[1]), int(parts[2]))
+        mouse.press(Button.left)
+        mouse.position = (int(parts[3]), int(parts[4]))
+        mouse.release(Button.left)
+
+
+def _press_combo(keyboard: object, key_mod: object, combo: str) -> None:
+    names = [part.strip() for part in combo.split("+") if part.strip()]
+    keys = [_map_key(key_mod, name) for name in names]
+    for key in keys:
+        keyboard.press(key)
+    for key in reversed(keys):
+        keyboard.release(key)
+
+
+def _map_key(key_mod: object, name: str) -> object:
+    aliases = {
+        "ctrl": "ctrl",
+        "control": "ctrl",
+        "alt": "alt",
+        "shift": "shift",
+        "tab": "tab",
+        "enter": "enter",
+        "return": "enter",
+        "esc": "esc",
+        "escape": "esc",
+        "space": "space",
+    }
+    mapped = aliases.get(name.lower(), name)
+    return getattr(key_mod, mapped, mapped)
+
+
+def _open_target(target: str) -> None:
+    if sys.platform != "win32" or not target:
+        return
+    subprocess.Popen(["cmd", "/c", "start", "", target], shell=False)
 
 
 def _release_all() -> None:

@@ -6,8 +6,11 @@ import base64
 import time
 
 from brain.paths import data_dir
+from brain.planner.instant import parse_instant
 from brain.speech import speak
 
+from airborne_shell.consent import has_consent
+from airborne_shell.desktop import snapshot as desktop_snapshot
 from airborne_shell.link import BrainLink
 from airborne_shell.runtime import ShellRuntime
 
@@ -15,6 +18,8 @@ from airborne_shell.runtime import ShellRuntime
 def run_loop(runtime: ShellRuntime, *, once: bool = False) -> None:
     """Capture frames, send safe frames to the brain, and execute commands."""
 
+    if runtime.live and not has_consent():
+        return
     link = _connect()
     try:
         while True:
@@ -25,13 +30,19 @@ def run_loop(runtime: ShellRuntime, *, once: bool = False) -> None:
                     return
                 time.sleep(0.2)
                 continue
-            frame = runtime.grab()
+            desktop = desktop_snapshot()
+            frame = runtime.grab(
+                window_title=desktop.window.title,
+                app_name=desktop.window.app_name,
+            )
             if frame and link is not None:
                 link.send(
                     "frame",
                     {
                         "png_b64": base64.b64encode(frame).decode("ascii"),
                         "changed": True,
+                        "window_title": desktop.window.title,
+                        "app_name": desktop.window.app_name,
                     },
                 )
             if once:
@@ -47,9 +58,15 @@ def handle_user_text(runtime: ShellRuntime, text: str, link: BrainLink | None) -
 
     if runtime.pause.paused:
         return "paused"
+    instant = parse_instant(text)
+    if instant:
+        result = "idle"
+        for line in instant:
+            result = runtime.act(line)
+        return result
     if link is None:
         speak("Keshav is ready")
-        return runtime.act(text) if text.startswith(("scroll", "press", "click")) else "idle"
+        return "idle"
     reply = link.send("user_text", {"text": text})
     if reply["type"] == "confirm":
         runtime.pending_confirm = str(reply["payload"].get("line") or "")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 
 
@@ -10,8 +11,9 @@ def start_hotkeys(
     on_pause: Callable[[], None],
     on_talk_start: Callable[[], None] | None = None,
     on_talk_end: Callable[[], None] | None = None,
+    on_esc: Callable[[float], None] | None = None,
 ) -> object | None:
-    """Listen for Ctrl+Alt+P and Ctrl+Space when pynput is available."""
+    """Listen for Ctrl+Alt+P, Ctrl+Space, and Esc when pynput is available."""
 
     try:
         from pynput import keyboard
@@ -19,23 +21,33 @@ def start_hotkeys(
         return None
 
     current: set[str] = set()
+    talking = False
 
     def normalize(key: object) -> str:
         name = getattr(key, "name", None) or str(key).replace("'", "")
         return str(name).lower()
 
     def on_press(key: object) -> None:
-        current.add(normalize(key))
-        if {"ctrl", "ctrl_l", "ctrl_r"} & current and {"alt", "alt_l", "alt_r"} & current:
-            if "p" in current:
-                on_pause()
-        if on_talk_start and ({"ctrl", "ctrl_l", "ctrl_r"} & current) and "space" in current:
+        nonlocal talking
+        name = normalize(key)
+        current.add(name)
+        if name in {"esc", "escape"} and on_esc:
+            on_esc(time.monotonic())
+        ctrl = bool({"ctrl", "ctrl_l", "ctrl_r"} & current)
+        alt = bool({"alt", "alt_l", "alt_r", "alt_gr"} & current)
+        if ctrl and alt and "p" in current:
+            on_pause()
+        if on_talk_start and ctrl and "space" in current and not talking:
+            talking = True
             on_talk_start()
 
     def on_release(key: object) -> None:
+        nonlocal talking
         current.discard(normalize(key))
-        if on_talk_end and "space" not in current:
-            on_talk_end()
+        if talking and "space" not in current:
+            talking = False
+            if on_talk_end:
+                on_talk_end()
 
     listener = keyboard.Listener(on_press=on_press, on_release=on_release)
     listener.daemon = True

@@ -30,6 +30,14 @@ def parse_instant(text: str) -> list[str] | None:
         return [f"scroll 0 0 0 {-amount}"]
     if lowered in {"go back", "back"}:
         return ["press alt+left"]
+    if lowered in {"next tab", "next"}:
+        return ["press ctrl+tab"]
+    if lowered in {"previous tab", "prev tab"}:
+        return ["press ctrl+shift+tab"]
+    if lowered in {"zoom in"}:
+        return ["press ctrl+="]
+    if lowered in {"zoom out"}:
+        return ["press ctrl+-"]
     if lowered.startswith("press "):
         keys = request[6:].strip().replace(" ", "")
         return [f"press {keys}"]

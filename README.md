@@ -64,7 +64,9 @@ cd shell-macos && make app
 
 Hold `Ctrl+Space` to talk once the Windows shell is running. Press `Ctrl+Alt+P`
 to pause. Press Esc twice to stop. The shell starts in **dry-run**. Pass
-`--drive` only after you explicitly allow Drive mode.
+`--drive` only after you explicitly allow Drive mode. The tray can switch
+modes, type a request to Keshav, and ask before confirm actions. The first
+Windows launch asks for consent before any screen capture.
 
 Start the brain first so the shell can read the local session token:
 

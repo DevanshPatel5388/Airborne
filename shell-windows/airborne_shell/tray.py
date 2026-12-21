@@ -4,50 +4,102 @@ from __future__ import annotations
 
 import threading
 
-from airborne_shell.loop import run_loop
+from airborne_shell.consent import grant_consent, has_consent
+from airborne_shell.loop import handle_user_text, run_loop
 from airborne_shell.runtime import ShellRuntime
 
 
 def run_tray(runtime: ShellRuntime) -> int:
     """Show a blue tray tooltip, Keshav overlay, and the capture loop."""
 
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import (
         QApplication,
+        QHBoxLayout,
         QLabel,
+        QLineEdit,
+        QMenu,
         QMessageBox,
+        QPushButton,
         QSystemTrayIcon,
         QWidget,
     )
 
     app = QApplication.instance() or QApplication([])
+    if runtime.live and not has_consent():
+        accepted = QMessageBox.question(
+            None,
+            "Airborne",
+            "Airborne will capture this screen and send redacted frames only to "
+            "the one AI provider you chose. Continue?",
+        )
+        if accepted != QMessageBox.StandardButton.Yes:
+            return 1
+        grant_consent()
+
     tray = QSystemTrayIcon()
     tray.setToolTip("Airborne · Keshav")
     tray.setVisible(True)
-    from airborne_shell.hotkeys import start_hotkeys
+    menu = QMenu()
+    menu.addAction("Pause", runtime.toggle_pause)
+    for mode in ("dry-run", "background", "drive", "guide"):
+        menu.addAction(mode, lambda checked=False, value=mode: runtime.set_mode(value))
+    menu.addAction("Quit", app.quit)
+    tray.setContextMenu(menu)
 
-    start_hotkeys(on_pause=runtime.toggle_pause)
     overlay = QWidget()
     overlay.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+    layout = QHBoxLayout(overlay)
     label = QLabel("Keshav", overlay)
     label.setStyleSheet("color: #E6EEFF; background: #0B1220; padding: 6px;")
-    overlay.resize(120, 32)
+    ask = QLineEdit(overlay)
+    ask.setPlaceholderText("Ask Keshav")
+    send = QPushButton("Go", overlay)
+    layout.addWidget(label)
+    layout.addWidget(ask)
+    layout.addWidget(send)
+    overlay.resize(360, 40)
     overlay.show()
 
-    def ask_confirm() -> None:
-        if not runtime.pending_confirm:
+    def submit() -> None:
+        text = ask.text().strip()
+        if not text:
             return
-        answer = QMessageBox.question(
-            overlay,
-            "Airborne",
-            f"Keshav wants to run:\n{runtime.pending_confirm}\nAllow this?",
-        )
-        if answer == QMessageBox.StandardButton.Yes:
-            runtime.approve()
-        else:
-            runtime.pending_confirm = None
+        handle_user_text(runtime, text, None)
+        ask.clear()
+        refresh()
+
+    def refresh() -> None:
+        badge = runtime.pause.badge()
+        label.setText(badge or runtime.hover())
+        tray.setToolTip(badge or "Airborne · Keshav")
+        if runtime.pending_confirm:
+            answer = QMessageBox.question(
+                overlay,
+                "Airborne",
+                f"Keshav wants to run:\n{runtime.pending_confirm}\nAllow this?",
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                runtime.approve()
+            else:
+                runtime.pending_confirm = None
+
+    send.clicked.connect(submit)
+    ask.returnPressed.connect(submit)
+
+    from airborne_shell.hotkeys import start_hotkeys
+
+    start_hotkeys(
+        on_pause=runtime.toggle_pause,
+        on_talk_start=lambda: setattr(runtime, "state", "listening"),
+        on_talk_end=lambda: setattr(runtime, "state", "thinking"),
+        on_esc=runtime.esc,
+    )
+
+    timer = QTimer()
+    timer.timeout.connect(refresh)
+    timer.start(400)
 
     worker = threading.Thread(target=run_loop, args=(runtime,), daemon=True)
     worker.start()
-    _ = ask_confirm
     return app.exec()
