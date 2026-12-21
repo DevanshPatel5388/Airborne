@@ -24,7 +24,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="airborne", description="Airborne voice and screen agent")
     parser.add_argument("--version", action="store_true", help="Print the package version")
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("doctor", help="Show config and the current network allowlist")
+    doctor = sub.add_parser("doctor", help="Show config and the current network allowlist")
+    doctor.add_argument("--live", action="store_true", help="Probe the hotkey listener")
+    doctor.add_argument("--perf", action="store_true", help="Sample CPU and RAM for 10 seconds")
     models = sub.add_parser("models", help="List free models for enabled providers")
     models.add_argument("--refresh", action="store_true", help="Read current free model lists")
     setup = sub.add_parser("setup", help="First-run provider wizard")
@@ -48,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         print(__version__)
         return 0
     if args.command == "doctor":
-        return _doctor()
+        return _doctor(live=bool(args.live), perf=bool(args.perf))
     if args.command == "models":
         return _models(refresh=bool(args.refresh))
     if args.command == "skills":
@@ -132,7 +134,7 @@ def _write_secret(path: Path, value: str) -> None:
     path.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
 
-def _doctor() -> int:
+def _doctor(*, live: bool = False, perf: bool = False) -> int:
     """Print provider selection and allowed hosts. Does not contact the network."""
 
     from brain.net.egress import guard_from_config
@@ -165,7 +167,17 @@ def _doctor() -> int:
     print(f"API key in keychain: {'yes' if key_present else 'no'}")
     print(f"pause hotkey: {config.pause_hotkey}")
     registered = _hotkey_registered()
+    if live:
+        registered = _live_hotkeys()
     print(f"hotkey listener registered: {'yes' if registered else 'no'}")
+    if live:
+        print("hotkeys: pause, push-to-talk, private mode, Esc-twice")
+    if perf:
+        cpu, ram = _sample_perf(10.0)
+        print(f"idle cpu: {cpu:.2f}%")
+        print(f"ram: {ram:.1f} MB")
+        if cpu >= 2.0 or ram >= 250.0:
+            print("WARNING: idle budget exceeded")
     print(f"redact contact info: {'on' if config.redact_contact_info else 'off'}")
     from brain.providers.quota import QuotaBook
 
@@ -238,6 +250,40 @@ def _models(*, refresh: bool) -> int:
         for model in models:
             print(f"  {model}")
     return 0
+
+
+def _live_hotkeys() -> bool:
+    try:
+        from airborne_shell.hotkeys import probe_hotkeys
+
+        return bool(probe_hotkeys(0.2)["registered"])
+    except Exception:
+        return False
+
+
+def _sample_perf(seconds: float) -> tuple[float, float]:
+    """Sample this process CPU percent and RAM in MB."""
+
+    import os
+    import time
+
+    start = time.perf_counter()
+    start_cpu = time.process_time()
+    deadline = start + max(0.05, seconds)
+    while time.perf_counter() < deadline:
+        time.sleep(0.05)
+    elapsed = max(0.001, time.perf_counter() - start)
+    cpu = ((time.process_time() - start_cpu) / elapsed) * 100.0
+    ram = 0.0
+    status = f"/proc/{os.getpid()}/status"
+    try:
+        for line in open(status, encoding="utf-8"):
+            if line.startswith("VmRSS:"):
+                ram = int(line.split()[1]) / 1024.0
+                break
+    except OSError:
+        ram = 0.0
+    return cpu, ram
 
 
 def _hotkey_registered() -> bool:

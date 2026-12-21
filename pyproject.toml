@@ -30,6 +30,9 @@ windows = [
   "pywinauto==0.6.9",
   "sounddevice==0.5.2",
 ]
+build = [
+  "pyinstaller==6.11.1",
+]
 
 [project.scripts]
 airborne = "brain.cli:main"

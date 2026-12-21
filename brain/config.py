@@ -46,6 +46,7 @@ class AirborneConfig:
     cloudflare_decision: str = "@cf/openai/gpt-oss-20b"
     cloudflare_account_id: str = ""
     quota_limits: dict[str, tuple[int, int]] | None = None
+    cloud_speech: bool = False
 
 
 def load_config(path: Path | None = None) -> AirborneConfig:
@@ -78,6 +79,7 @@ def load_config(path: Path | None = None) -> AirborneConfig:
     mode = raw.get("mode", {})
     theme = raw.get("theme", {})
     privacy = raw.get("privacy", {})
+    speech = raw.get("speech", {})
     free = raw.get("free", {})
     enabled = tuple(str(item).strip() for item in free.get("enabled", []) if str(item).strip())
     for item in enabled:
@@ -126,4 +128,5 @@ def load_config(path: Path | None = None) -> AirborneConfig:
         cloudflare_decision=str(free.get("cloudflare_decision", "@cf/openai/gpt-oss-20b")).strip(),
         cloudflare_account_id=str(free.get("cloudflare_account_id", "")).strip(),
         quota_limits=limits or None,
+        cloud_speech=bool(speech.get("cloud_speech", False)),
     )

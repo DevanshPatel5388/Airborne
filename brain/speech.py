@@ -11,7 +11,7 @@ from brain.providers.base import Provider
 
 
 def speak(text: str, *, cloud: bool = False) -> str:
-    """Speak ``text`` with the OS voice unless cloud speech is explicitly on."""
+    """Speak ``text`` with the OS voice. Cloud TTS stays off."""
 
     if cloud:
         return text
@@ -30,8 +30,10 @@ def transcribe_os(
 ) -> str:
     """Transcribe push-to-talk audio with the OS engine by default."""
 
-    if cloud and cloud_provider is not None:
+    if cloud and cloud_provider is not None and _cloud_speech_allowed():
         return cloud_provider.transcribe(audio)
+    if cloud:
+        return ""
     if not audio:
         return ""
     if sys.platform == "win32":
@@ -45,9 +47,24 @@ def _speak_windows(text: str) -> None:
     script = (
         "Add-Type -AssemblyName System.Speech; "
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$onecore = $s.GetInstalledVoices() | Where-Object { "
+        "$_.VoiceInfo.Name -match 'OneCore|David|Zira' } | Select-Object -First 1; "
+        "if ($onecore) { $s.SelectVoice($onecore.VoiceInfo.Name) }; "
         f"$s.Speak({_ps_quote(text)})"
     )
     _run_os(["powershell", "-NoProfile", "-Command", script])
+
+
+def _cloud_speech_allowed() -> bool:
+    """Return True only when the labelled cloud-speech toggle is on."""
+
+    try:
+        from brain.runtime import load_runtime_config
+
+        config = load_runtime_config()
+    except Exception:
+        return False
+    return bool(config.cloud_speech) and "groq" in config.free_providers
 
 
 def _transcribe_windows(audio: bytes) -> str:

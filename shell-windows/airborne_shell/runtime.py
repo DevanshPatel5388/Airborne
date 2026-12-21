@@ -33,6 +33,13 @@ class ShellRuntime:
         self.pending_confirm: str | None = None
         self.last_scroll: str | None = None
         self.live_talk = False
+        self.private_mode = False
+        self.quota_used_up = False
+
+    def toggle_private_mode(self) -> None:
+        """Ctrl+Alt+M: keep capture inside the focused app."""
+
+        self.private_mode = not self.private_mode
 
     def set_live_talk(self, enabled: bool) -> None:
         self.live_talk = enabled

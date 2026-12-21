@@ -26,7 +26,7 @@ def _quota_lines() -> list[str]:
 def run_tray(runtime: ShellRuntime) -> int:
     """Show a blue tray tooltip, Keshav overlay, and the capture loop."""
 
-    from brain.settings import contact_info_enabled, set_redact_contact_info
+    from brain.settings import contact_info_enabled, set_cloud_speech, set_redact_contact_info
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import (
         QApplication,
@@ -125,6 +125,14 @@ def run_tray(runtime: ShellRuntime) -> int:
         contact = QCheckBox("Redact email addresses and phone numbers", privacy)
         contact.setChecked(contact_info_enabled())
         privacy_box.addWidget(contact)
+        cloud = QCheckBox(
+            "Optional free cloud speech-to-text (off by default)",
+            privacy,
+        )
+        from brain.runtime import load_runtime_config
+
+        cloud.setChecked(load_runtime_config().cloud_speech)
+        privacy_box.addWidget(cloud)
         skills = QListWidget(dialog)
         for name in list_skills():
             skills.addItem(name)
@@ -136,6 +144,7 @@ def run_tray(runtime: ShellRuntime) -> int:
         box.addWidget(buttons)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             set_redact_contact_info(contact.isChecked())
+            set_cloud_speech(cloud.isChecked())
 
     from airborne_shell.hotkeys import start_hotkeys
 
@@ -155,16 +164,45 @@ def run_tray(runtime: ShellRuntime) -> int:
 
         send_talk(runtime, record_seconds(2.5), _connect())
 
-    start_hotkeys(
+    listener = start_hotkeys(
         on_pause=runtime.toggle_pause,
         on_talk_start=talk_start,
         on_talk_end=talk_end,
         on_esc=runtime.esc,
+        on_private=runtime.toggle_private_mode,
     )
+    if listener is None:
+        tray.showMessage(
+            "Airborne",
+            "Hotkey registration failed. The key may be taken by another app.",
+        )
+
+    from airborne_shell.companion import CompanionMotion
+
+    motion = CompanionMotion()
+
+    def follow() -> None:
+        from PySide6.QtGui import QCursor
+
+        point = QCursor.pos()
+        motion.state = "paused" if runtime.pause.paused else runtime.state
+        if runtime.quota_used_up:
+            motion.state = "quota"
+            motion.say("Free quota used up for now")
+        x, y = motion.step(point.x() + 18, point.y() + 18)
+        overlay.move(x, y)
+        label.setStyleSheet(
+            f"color: #E6EEFF; background: {motion.colour()}; padding: 6px;"
+        )
+        if motion.bubble:
+            label.setText(motion.bubble)
 
     timer = QTimer()
     timer.timeout.connect(refresh)
     timer.start(400)
+    motion_timer = QTimer()
+    motion_timer.timeout.connect(follow)
+    motion_timer.start(16)
 
     worker = threading.Thread(target=run_loop, args=(runtime,), daemon=True)
     worker.start()

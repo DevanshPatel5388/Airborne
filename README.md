@@ -54,6 +54,18 @@ python3 -m venv .venv
 cd shell-macos && make app
 ```
 
+## Portable Windows build
+
+```powershell
+.\scripts\build.ps1
+.\scripts\build.ps1 -StartMenu
+```
+
+The build is not code-signed. Windows SmartScreen may warn before the portable
+`Airborne.exe` runs. That warning is expected. Speech uses Windows built-in
+recognition and SAPI or OneCore voices. Cloud speech stays off unless you turn
+on the labelled free-provider toggle.
+
 ## Everyday commands
 
 ```powershell
