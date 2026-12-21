@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from brain.pause import PauseSwitch
+from brain.privacy.blocklist import load_blocklist, matches_blocklist
 from brain.privacy.pipeline import filter_payload
 from brain.privacy.types import FrameInput
 from brain.safety.gate import classify
@@ -92,11 +93,36 @@ def handle_tool(state: McpState, name: str, arguments: dict[str, Any]) -> dict[s
         if state.pause.paused() or state.stopped:
             return {"commands": []}
         text = str(arguments.get("text") or "")
-        decision = classify(text)
+        screen_text = ""
+        protected = False
+        if state.last_frame is not None:
+            filtered = filter_payload(state.last_frame, run_ocr=True)
+            screen_text = filtered.accessibility
+            protected = filtered.protected or matches_blocklist(
+                load_blocklist(),
+                window_title=state.last_frame.window_title,
+                app_name=state.last_frame.app_name,
+                url=state.last_frame.url,
+            )
+        decision = classify(
+            text,
+            screen_text=screen_text,
+            protected=protected,
+            gate=state.session.gate,
+        )
         if decision.verdict == "block":
-            return {"commands": [], "blocked": decision.reason}
+            return {
+                "commands": [],
+                "blocked": decision.reason,
+                "category": decision.category,
+                "injection_suspected": decision.injection_suspected,
+            }
         commands = state.session.run(text, state.last_frame)
-        return {"commands": commands}
+        return {
+            "commands": commands,
+            "category": decision.category,
+            "injection_suspected": decision.injection_suspected,
+        }
     return {"error": "unhandled"}
 
 

@@ -29,10 +29,16 @@ class LiveSession:
         self.last_frame: FrameInput | None = None
 
     def start(self) -> None:
+        """Begin a live task and clear the previous gate state."""
+
         self.active = True
+        self.session.gate.reset()
 
     def stop(self) -> None:
+        """End the live task and clear injection memory."""
+
         self.active = False
+        self.session.gate.reset()
 
     def observe_frame(self, frame: FrameInput) -> None:
         if self.pause.paused() or not self.active:

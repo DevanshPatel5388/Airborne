@@ -8,7 +8,7 @@ from brain.planner.instant import parse_instant
 from brain.privacy.pipeline import filter_payload
 from brain.privacy.types import FrameInput, TextBundle
 from brain.providers.base import ChatMessage, Provider
-from brain.safety.gate import classify, screen_text_is_untrusted
+from brain.safety.gate import TaskGate, classify, screen_text_is_untrusted
 
 PLANNER_SYSTEM = """You are Keshav, the Airborne planner.
 Write one command per line. Do not write secrets.
@@ -27,6 +27,9 @@ def plan_commands(
     notes: str = "",
     provider: Provider | None = None,
     paused: Callable[[], bool] | None = None,
+    gate: TaskGate | None = None,
+    protected: bool = False,
+    screen_text: str = "",
 ) -> Iterator[tuple[str, str]]:
     """Yield (command, verdict) pairs.
 
@@ -34,23 +37,27 @@ def plan_commands(
     complete. A pause callback stops the loop immediately.
     """
 
+    active = gate or TaskGate()
     instant = parse_instant(request)
     if instant:
         for line in instant:
-            decision = classify(line)
+            decision = classify(
+                line,
+                screen_text=screen_text,
+                protected=protected,
+                gate=active,
+            )
             yield line, decision.verdict
         return
 
-    accessibility = ""
+    accessibility = screen_text
     images: list[bytes] = []
     if frame is not None:
         filtered = filter_payload(frame, TextBundle(notes=notes), run_ocr=True)
-        accessibility = filtered.accessibility
+        accessibility = filtered.accessibility or accessibility
         images = [filtered.image_png]
         notes = filtered.notes
-        if filtered.pause_actions:
-            yield 'say "Protected window. Keshav paused."', "block"
-            return
+        protected = protected or filtered.protected
 
     if provider is None:
         yield 'say "No planner model is configured."', "block"
@@ -88,9 +95,19 @@ def plan_commands(
             line = line.strip()
             if not line:
                 continue
-            decision = classify(line, screen_text=accessibility)
+            decision = classify(
+                line,
+                screen_text=accessibility,
+                protected=protected,
+                gate=active,
+            )
             yield line, decision.verdict
     tail = buffer.strip()
     if tail:
-        decision = classify(tail, screen_text=accessibility)
+        decision = classify(
+            tail,
+            screen_text=accessibility,
+            protected=protected,
+            gate=active,
+        )
         yield tail, decision.verdict

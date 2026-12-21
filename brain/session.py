@@ -6,11 +6,13 @@ from brain.audit import AuditLog
 from brain.budget import Budget, estimate_tokens
 from brain.pause import PauseSwitch
 from brain.planner.stream import plan_commands
+from brain.privacy.blocklist import load_blocklist, matches_blocklist
 from brain.privacy.pipeline import filter_payload
 from brain.privacy.text import redact_text
 from brain.privacy.types import FrameInput, TextBundle
 from brain.providers.base import Provider
 from brain.replay.log import TimingLog
+from brain.safety.gate import TaskGate
 
 
 class Session:
@@ -30,6 +32,7 @@ class Session:
         self.budget = budget or Budget(limit_usd=0.50)
         self.audit = audit or AuditLog()
         self.timing = timing or TimingLog()
+        self.gate = TaskGate()
 
     def run(
         self,
@@ -51,11 +54,19 @@ class Session:
             ]
         if hasattr(self.provider, "paused"):
             self.provider.paused = False  # type: ignore[attr-defined]
+        self.gate.reset()
         safe_frame = frame
+        protected = False
+        screen_text = ""
         if frame is not None:
             filtered = filter_payload(frame, TextBundle(), run_ocr=True)
-            if filtered.pause_actions:
-                return [('say "Protected window. Keshav paused."', "block")]
+            protected = filtered.protected or matches_blocklist(
+                load_blocklist(),
+                window_title=frame.window_title,
+                app_name=frame.app_name,
+                url=frame.url,
+            )
+            screen_text = filtered.accessibility
             safe_frame = FrameInput(
                 image_png=filtered.image_png,
                 window_title=frame.window_title,
@@ -65,12 +76,16 @@ class Session:
                 windows=frame.windows,
                 ocr_spans=[],
             )
+        self.gate.protected = protected
         commands = list(
             plan_commands(
                 request,
                 frame=safe_frame,
                 provider=self.provider,
                 paused=self.pause.paused,
+                gate=self.gate,
+                protected=protected,
+                screen_text=screen_text,
             )
         )
         if self.pause.paused():
