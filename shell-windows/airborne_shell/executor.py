@@ -67,10 +67,20 @@ def _drive(command: str) -> None:
         return
     mouse = MouseController()
     keyboard = KeyController()
-    if verb == "click":
+    if verb == "move" and len(parts) >= 3:
+        mouse.position = (int(parts[1]), int(parts[2]))
+    elif verb == "click":
         if len(parts) >= 3:
             mouse.position = (int(parts[1]), int(parts[2]))
         mouse.click(Button.left, 1)
+    elif verb == "double":
+        if len(parts) >= 3:
+            mouse.position = (int(parts[1]), int(parts[2]))
+        mouse.click(Button.left, 2)
+    elif verb == "right":
+        if len(parts) >= 3:
+            mouse.position = (int(parts[1]), int(parts[2]))
+        mouse.click(Button.right, 1)
     elif verb == "scroll" and len(parts) >= 5:
         mouse.scroll(int(parts[3]), int(parts[4]))
     elif verb == "press" and len(parts) >= 2:
@@ -78,6 +88,10 @@ def _drive(command: str) -> None:
     elif verb == "type":
         text = command.split(" ", 1)[1].strip().strip('"')
         keyboard.type(text)
+    elif verb == "wait" and len(parts) >= 2:
+        import time
+
+        time.sleep(max(0, int(parts[1])) / 1000)
     elif verb == "drag" and len(parts) >= 5:
         mouse.position = (int(parts[1]), int(parts[2]))
         mouse.press(Button.left)

@@ -7,12 +7,14 @@ import secrets
 import threading
 from typing import Any
 
+from brain.live import LiveSession
 from brain.net.local import LocalWebSocket, accept_once, send_json, serve
 from brain.pause import PauseSwitch
 from brain.privacy.types import FrameInput
 from brain.protocol import decode, envelope
 from brain.runtime import build_session
 from brain.session import Session
+from brain.speech import transcribe_os
 
 
 class BrainServer:
@@ -27,6 +29,7 @@ class BrainServer:
         self.token = secrets.token_hex(16)
         self.pause = PauseSwitch()
         self.session = session or build_session(pause=self.pause)
+        self.live = LiveSession(self.session, pause=self.pause)
         self.last_frame: FrameInput | None = None
         self.pending_confirm: str | None = None
         self._sock = serve(host, port, self._unused)
@@ -89,6 +92,8 @@ class BrainServer:
             version = payload.get("protocol_version")
             if token != self.token or version != 1:
                 return envelope("hello_deny", {"reason": "auth or version"})
+            if payload.get("live") is True:
+                self.live.start()
             return envelope("hello_ok", {"role": "brain"})
         if not authed:
             return envelope("hello_deny", {"reason": "hello required"})
@@ -104,6 +109,26 @@ class BrainServer:
             self.pause.pause()
             self.pending_confirm = None
             return envelope("state", {"name": "idle", "detail": "stopped"})
+        if msg_type == "audio":
+            raw = str(payload.get("wav_b64") or "")
+            audio = base64.b64decode(raw) if raw else b""
+            if payload.get("live"):
+                self.live.start()
+                turn = self.live.hear(audio=audio, text=str(payload.get("text") or ""))
+                if turn.commands:
+                    line, verdict = turn.commands[0]
+                    return envelope(
+                        "command",
+                        {
+                            "line": line,
+                            "verdict": verdict,
+                            "all": turn.commands,
+                            "transcript": turn.transcript,
+                        },
+                    )
+                return envelope("transcript", {"text": turn.transcript})
+            text = str(payload.get("text") or "") or transcribe_os(audio, cloud=False)
+            return envelope("transcript", {"text": text})
         if msg_type == "frame":
             raw = str(payload.get("png_b64") or payload.get("jpeg_b64") or "")
             if raw:
@@ -114,6 +139,8 @@ class BrainServer:
                     app_name=str(payload.get("app_name") or ""),
                     url=str(payload.get("url") or ""),
                 )
+            if self.last_frame is not None:
+                self.live.observe_frame(self.last_frame)
             return envelope("state", {"name": "thinking"})
         if msg_type == "confirm_reply":
             approved = bool(payload.get("approved"))

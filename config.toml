@@ -3,8 +3,9 @@
 # Copy values into the local data folder at runtime; do not put secrets in this file.
 
 [provider]
-# Empty until first-run setup. Allowed names: openai, anthropic, gemini, openrouter, openai-compatible.
-name = ""
+# Default is the free offline demo. Other names: local, openai, anthropic, gemini, openrouter, openai-compatible.
+# Paid cloud providers are optional and unused unless you set them yourself.
+name = "demo"
 planner_model = ""
 decision_model = ""
 # Used only when name = "openai-compatible". Host of this URL is the only extra allowed destination.
@@ -40,6 +41,8 @@ blocklist_file = ""
 [speech]
 stt = "os"
 tts = "os"
+live_talk = false
+cloud_speech = false
 
 [mode]
 default = "dry-run"

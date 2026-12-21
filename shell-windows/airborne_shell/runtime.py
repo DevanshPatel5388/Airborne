@@ -32,6 +32,11 @@ class ShellRuntime:
         self.last_safe_frame: bytes | None = None
         self.pending_confirm: str | None = None
         self.last_scroll: str | None = None
+        self.live_talk = False
+
+    def set_live_talk(self, enabled: bool) -> None:
+        self.live_talk = enabled
+        self.state = "listening" if enabled else "idle"
 
     def set_mode(self, mode: str) -> None:
         if mode in {"dry-run", "background", "drive", "guide"}:

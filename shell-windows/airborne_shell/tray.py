@@ -42,6 +42,7 @@ def run_tray(runtime: ShellRuntime) -> int:
     tray.setVisible(True)
     menu = QMenu()
     menu.addAction("Pause", runtime.toggle_pause)
+    menu.addAction("Live talk", lambda: runtime.set_live_talk(not runtime.live_talk))
     for mode in ("dry-run", "background", "drive", "guide"):
         menu.addAction(mode, lambda checked=False, value=mode: runtime.set_mode(value))
     menu.addAction("Quit", app.quit)
@@ -65,7 +66,9 @@ def run_tray(runtime: ShellRuntime) -> int:
         text = ask.text().strip()
         if not text:
             return
-        handle_user_text(runtime, text, None)
+        from airborne_shell.loop import _connect
+
+        handle_user_text(runtime, text, _connect())
         ask.clear()
         refresh()
 
@@ -89,10 +92,26 @@ def run_tray(runtime: ShellRuntime) -> int:
 
     from airborne_shell.hotkeys import start_hotkeys
 
+    talk_started = {"on": False}
+
+    def talk_start() -> None:
+        talk_started["on"] = True
+        runtime.state = "listening"
+
+    def talk_end() -> None:
+        if not talk_started["on"]:
+            return
+        talk_started["on"] = False
+        runtime.state = "thinking"
+        from airborne_shell.loop import _connect, send_talk
+        from airborne_shell.voice import record_seconds
+
+        send_talk(runtime, record_seconds(2.5), _connect())
+
     start_hotkeys(
         on_pause=runtime.toggle_pause,
-        on_talk_start=lambda: setattr(runtime, "state", "listening"),
-        on_talk_end=lambda: setattr(runtime, "state", "thinking"),
+        on_talk_start=talk_start,
+        on_talk_end=talk_end,
         on_esc=runtime.esc,
     )
 

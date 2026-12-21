@@ -68,7 +68,7 @@ def resolve_provider_host(provider_name: str, base_url: str = "") -> str | None:
     """
 
     name = provider_name.strip()
-    if not name:
+    if not name or name in {"demo", "local"}:
         return None
     if name == "openai-compatible":
         if not base_url:

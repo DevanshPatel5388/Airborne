@@ -8,8 +8,10 @@ Inspired by the open-source Freefall project (MIT).
 
 ## Privacy in one paragraph
 
-The only network destination Airborne uses is loopback plus the host of the
-**one** AI provider you choose. Every outbound HTTP call goes through
+The default planner is the free offline **demo**. A local model on
+`127.0.0.1` is also free. Paid cloud providers are optional and unused unless
+you set them yourself. The only network destination is loopback plus the host
+of the one provider you choose. Every outbound HTTP call goes through
 `brain/net/egress.py`. Passwords, card numbers, and other secrets are redacted
 locally before logs or the provider. Pause with `Ctrl+Alt+P`. See `PRIVACY.md`
 and `SECURITY.md`.

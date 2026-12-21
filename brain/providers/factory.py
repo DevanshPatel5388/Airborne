@@ -5,6 +5,7 @@ from __future__ import annotations
 from brain.net.egress import EgressGuard
 from brain.providers.anthropic_client import AnthropicProvider
 from brain.providers.base import Provider
+from brain.providers.demo import DemoProvider
 from brain.providers.gemini_client import GeminiProvider
 from brain.providers.mock import MockProvider
 from brain.providers.openai_client import OpenAICompatibleProvider
@@ -31,8 +32,16 @@ def build_provider(
         base_url: Required for openai-compatible.
     """
 
-    if name == "mock":
-        return MockProvider()
+    if name in {"mock", "demo"}:
+        return DemoProvider() if name == "demo" else MockProvider()
+    if name == "local":
+        return OpenAICompatibleProvider(
+            name="local",
+            guard=guard,
+            api_key=api_key or "local",
+            model=model or "local",
+            base_url=base_url or "http://127.0.0.1:11434/v1",
+        )
     if name == "openai":
         return OpenAICompatibleProvider(
             name="openai",

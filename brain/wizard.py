@@ -62,11 +62,14 @@ def run_wizard(
         base_url = input("OpenAI-compatible base URL: ").strip()
     if not provider or not planner_model or not decision_model:
         raise ValueError("provider, planner model, and decision model are required")
-    if api_key is None and interactive:
+    if provider in {"demo", "local"}:
+        api_key = api_key or ""
+    elif api_key is None and interactive:
         api_key = getpass.getpass("API key (hidden, stored in the OS keychain): ")
-    if not api_key:
+    if provider not in {"demo", "local"} and not api_key:
         raise ValueError("API key is required")
-    store.set(api_key)
+    if api_key:
+        store.set(api_key)
     return write_local_config(
         provider=provider,
         planner_model=planner_model,

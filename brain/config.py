@@ -10,7 +10,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.toml"
 
 ALLOWED_PROVIDERS = frozenset(
-    {"", "openai", "anthropic", "gemini", "openrouter", "openai-compatible"}
+    {
+        "",
+        "demo",
+        "local",
+        "openai",
+        "anthropic",
+        "gemini",
+        "openrouter",
+        "openai-compatible",
+    }
 )
 
 
