@@ -71,7 +71,11 @@ def run_tray(runtime: ShellRuntime) -> int:
                 window.refresh(),
             ),
         )
+    from airborne_shell.skills_ui import open_logs, open_skills
+
     menu.addAction("Open window", window.show)
+    menu.addAction("Skills", lambda: open_skills(window))
+    menu.addAction("Logs", lambda: open_logs(window))
     from airborne_shell.settings_ui import open_settings, open_wizard
 
     menu.addAction("Settings", lambda: open_settings(window))
