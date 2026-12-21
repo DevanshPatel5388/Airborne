@@ -18,17 +18,16 @@ function Test-SupportedVersion([string]$Version) {
 
 function Find-SupportedPython {
     $candidates = @()
-    $python = Get-Command python -ErrorAction SilentlyContinue
-    if ($python) { $candidates += $python.Source }
     foreach ($tag in @("3.13", "3.12", "3.11")) {
         $launcher = Get-Command py -ErrorAction SilentlyContinue
         if ($launcher) {
-            try {
-                $found = & py "-$tag" -c "import sys; print(sys.executable)"
-                if ($found) { $candidates += $found.Trim() }
-            } catch {
-            }
+            $found = & py "-$tag" -c "import sys; print(sys.executable)" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $found) { $candidates += $found.Trim() }
         }
+    }
+    if (-not $candidates) {
+        $python = Get-Command python -ErrorAction SilentlyContinue
+        if ($python) { $candidates += $python.Source }
     }
     foreach ($exe in $candidates) {
         try {

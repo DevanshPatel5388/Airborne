@@ -171,8 +171,14 @@ def serve_mcp(host: str, port: int, state: McpState) -> ThreadingHTTPServer:
         def do_POST(self) -> None:  # noqa: N802
             auth = self.headers.get("Authorization", "")
             if auth != f"Bearer {state.token}":
+                payload = b"unauthorized"
                 self.send_response(401)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Connection", "close")
                 self.end_headers()
+                self.wfile.write(payload)
+                self.wfile.flush()
                 return
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"{}")

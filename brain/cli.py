@@ -56,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     selftest = sub.add_parser("selftest", help="Run the Windows readiness self-test")
     selftest.add_argument("--offline", action="store_true", help="Skip interactive hotkey prompts")
     selftest.add_argument("--fast", action="store_true", help="Use a short perf sample")
+    sub.add_parser("hotkey-debug", help="Print raw key events for 20 seconds")
     args = parser.parse_args(argv)
 
     if args.version:
@@ -67,6 +68,12 @@ def main(argv: list[str] | None = None) -> int:
         return _models(refresh=bool(args.refresh), apply=bool(args.apply), yes=bool(args.yes))
     if args.command == "skills":
         return _skills(args.action, args.name)
+    if args.command == "hotkey-debug":
+        from airborne_shell.hotkey_debug import run_hotkey_debug
+
+        path = run_hotkey_debug()
+        print(f"saved: {path}")
+        return 0
     if args.command == "selftest":
         return _selftest(offline=bool(args.offline), fast=bool(args.fast))
     if args.command == "eval":

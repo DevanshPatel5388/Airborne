@@ -96,41 +96,68 @@ def _hotkeys(interactive: bool, prompt: Callable[[str], str]) -> StepResult:
 
     seen = {"pause": False, "talk": False, "private": False, "esc": False}
 
+    from airborne_shell.hotkey_debug import debug_log_path
+
+    log_path = debug_log_path()
+    log_path.write_text("", encoding="utf-8")
+
     def on_pause() -> None:
+        if not seen["pause"]:
+            print("saw: pause")
         seen["pause"] = True
 
     def on_talk() -> None:
+        if not seen["talk"]:
+            print("saw: talk")
         seen["talk"] = True
 
     def on_private() -> None:
+        if not seen["private"]:
+            print("saw: private")
         seen["private"] = True
 
+    esc_count = {"n": 0}
+
     def on_esc(_stamp: float) -> None:
-        seen["esc"] = True
+        esc_count["n"] += 1
+        if esc_count["n"] >= 2 and not seen["esc"]:
+            print("saw: esc")
+            seen["esc"] = True
 
     listener = start_hotkeys(
         on_pause=on_pause,
         on_talk_start=on_talk,
         on_private=on_private,
         on_esc=on_esc,
+        record_debug=True,
     )
+    print("Press Ctrl+Alt+P, hold Ctrl+Space, press Ctrl+Alt+M, then Esc twice")
+    deadline = time.time() + 15
     try:
-        prompt("press Ctrl+Alt+P now")
-        _wait_for(lambda: seen["pause"])
-        prompt("hold Ctrl+Space now")
-        _wait_for(lambda: seen["talk"])
-        prompt("press Ctrl+Alt+M now")
-        _wait_for(lambda: seen["private"])
-        prompt("press Esc twice now")
-        _wait_for(lambda: seen["esc"])
+        while time.time() < deadline and not all(seen.values()):
+            left = max(0, int(deadline - time.time()))
+            print(f"{left}s left")
+            time.sleep(1)
     finally:
         stop = getattr(listener, "stop", None)
         if callable(stop):
             stop()
     missing = [name for name, ok in seen.items() if not ok]
     if missing:
-        return StepResult("hotkeys", False, "did not see: " + ", ".join(missing))
+        raw = _last_debug_lines(log_path)
+        detail = "did not see: " + ", ".join(missing)
+        if raw:
+            detail += " | last events: " + " || ".join(raw)
+        return StepResult("hotkeys", False, detail)
+    del prompt
     return StepResult("hotkeys", True, "all four hotkeys responded")
+
+
+def _last_debug_lines(path, count: int = 5) -> list[str]:
+    if not path.exists():
+        return []
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return lines[-count:]
 
 
 def _wait_for(ready: Callable[[], bool], seconds: float = 8.0) -> None:

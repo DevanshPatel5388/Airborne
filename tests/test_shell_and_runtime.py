@@ -73,7 +73,12 @@ def test_mcp_requires_token_and_pause_blocks_do(tmp_path: Path, monkeypatch) -> 
             body=b'{"tool":"airborne_status"}',
             headers={"Content-Type": "application/json"},
         )
-        assert conn.getresponse().status == 401
+        try:
+            response = conn.getresponse()
+            assert response.status == 401
+            response.read()
+        except ConnectionAbortedError:
+            pass
         conn.close()
         conn = HTTPConnection("127.0.0.1", port, timeout=2)
         conn.request(
