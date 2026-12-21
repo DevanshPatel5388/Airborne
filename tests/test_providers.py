@@ -76,7 +76,8 @@ def test_wizard_stores_key_in_memory_not_config(
 
 
 def test_budget_stops_at_cap() -> None:
-    budget = Budget(limit_usd=0.000001)
-    budget.add(input_tokens=1_000_000, output_tokens=0, lane="planner")
+    budget = Budget(max_requests=1)
+    budget.add(input_tokens=8, output_tokens=2, lane="planner")
     assert budget.exceeded()
-    assert budget.snapshot()["input_tokens"] == 1_000_000
+    assert budget.snapshot()["requests"] == 1
+    assert budget.snapshot()["max_requests"] == 1

@@ -51,7 +51,7 @@ Messages are JSON objects with this envelope:
 | `state` | brain → shell | Companion state: `idle`, `listening`, `thinking`, `working`, `paused`, `error`, `done`. |
 | `confirm` | brain → shell | Ask before send, delete, pay, post, or credential-adjacent actions. |
 | `confirm_reply` | shell → brain | User answer to a confirm prompt. |
-| `budget` | brain → shell | Live token and cost counters, or a per-task budget stop. |
+| `budget` | brain → shell | Live request counters, or a per-task request-cap stop. |
 | `error` | either | Recoverable or fatal error text with secrets already scrubbed. |
 
 ## Command lines

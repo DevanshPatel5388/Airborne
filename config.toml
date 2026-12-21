@@ -3,12 +3,10 @@
 # Copy values into the local data folder at runtime; do not put secrets in this file.
 
 [provider]
-# Default is the free offline demo. Other names: local, openai, anthropic, gemini, openrouter, openai-compatible.
-# Paid cloud providers are optional and unused unless you set them yourself.
+# Default is the free offline demo. Free providers: gemini, groq, openrouter, cloudflare, router.
 name = "demo"
 planner_model = ""
 decision_model = ""
-# Used only when name = "openai-compatible". Host of this URL is the only extra allowed destination.
 base_url = ""
 
 [free]
@@ -30,8 +28,7 @@ openrouter = [20, 200]
 cloudflare = [50, 1000]
 
 [budget]
-per_task_usd = 0.50
-currency = "USD"
+max_requests_per_task = 30
 
 [capture]
 max_edge_px = 768

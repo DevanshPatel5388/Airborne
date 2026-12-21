@@ -28,7 +28,7 @@ class AirborneConfig:
     """Parsed contents of config.toml."""
 
     provider: ProviderConfig
-    per_task_usd: float
+    max_requests_per_task: int
     max_edge_px: int
     jpeg_quality: int
     max_fps: float
@@ -108,7 +108,7 @@ def load_config(path: Path | None = None) -> AirborneConfig:
             decision_model=str(provider_raw.get("decision_model", "")).strip(),
             base_url=str(provider_raw.get("base_url", "")).strip(),
         ),
-        per_task_usd=float(budget.get("per_task_usd", 0.50)),
+        max_requests_per_task=int(budget.get("max_requests_per_task", 30)),
         max_edge_px=int(capture.get("max_edge_px", 768)),
         jpeg_quality=int(capture.get("jpeg_quality", 70)),
         max_fps=float(capture.get("max_fps", 2)),

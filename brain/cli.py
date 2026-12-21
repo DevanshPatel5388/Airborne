@@ -179,6 +179,7 @@ def _doctor(*, live: bool = False, perf: bool = False) -> int:
         if cpu >= 2.0 or ram >= 250.0:
             print("WARNING: idle budget exceeded")
     print(f"redact contact info: {'on' if config.redact_contact_info else 'off'}")
+    print(f"max requests per task: {config.max_requests_per_task}")
     from brain.providers.quota import QuotaBook
 
     book = QuotaBook(limits=config.quota_limits)

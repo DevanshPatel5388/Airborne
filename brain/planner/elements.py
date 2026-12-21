@@ -45,8 +45,10 @@ def resolve_element(command: str, nodes: list[AccessibleNode]) -> str:
     wanted = int(match.group(1))
     for index, node in enumerate(nodes, start=1):
         element_id = node.element_id or index
-        if element_id != wanted or node.bounds is None:
+        if element_id != wanted:
             continue
+        if node.bounds is None:
+            return command
         x, y = _centre(node.bounds)
         verb = command.split()[0]
         label = f' "{node.name}"' if node.name else ""

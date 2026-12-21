@@ -7,7 +7,7 @@ from brain.privacy.blocklist import load_blocklist, matches_blocklist
 from brain.privacy.fields import is_secure_field
 from brain.privacy.pipeline import filter_payload
 from brain.privacy.types import AccessibleNode, FrameInput
-from brain.safety.gate import classify
+from brain.safety.resolve_then_classify import resolve_then_classify
 
 from airborne_shell.a11y import snapshot as a11y_snapshot
 from airborne_shell.capture import CaptureBackend, grab_windows
@@ -35,6 +35,9 @@ class ShellRuntime:
         self.live_talk = False
         self.private_mode = False
         self.quota_used_up = False
+        self.last_nodes: list[AccessibleNode] = []
+        self.last_window_title = ""
+        self.last_image: bytes | None = None
 
     def toggle_private_mode(self) -> None:
         """Ctrl+Alt+M: keep capture inside the focused app."""
@@ -112,6 +115,10 @@ class ShellRuntime:
             run_ocr=True,
         )
         self.last_safe_frame = filtered.image_png
+        self.last_nodes = list(nodes)
+        self.last_window_title = window_title
+        self.last_image = filtered.image_png
+        self.executor.nodes = list(nodes)
         return filtered.image_png
 
     def act(self, command: str, *, approved: bool = False) -> str:
@@ -121,7 +128,14 @@ class ShellRuntime:
             return "paused"
         if command in {"again", "a little more"} and self.last_scroll:
             command = self.last_scroll
-        decision = classify(command)
+        resolved = resolve_then_classify(
+            command,
+            self.last_nodes,
+            window_title=self.last_window_title,
+            image_png=self.last_image,
+        )
+        command = resolved.command
+        decision = resolved.decision
         if decision.verdict == "block":
             self.state = "error"
             return "block"

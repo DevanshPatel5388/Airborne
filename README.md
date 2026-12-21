@@ -8,10 +8,10 @@ Inspired by the open-source Freefall project (MIT).
 
 ## Privacy in one paragraph
 
-The default planner is the free offline **demo**. A local model on
-`127.0.0.1` is also free. Paid cloud providers are optional and unused unless
-you set them yourself. The only network destination is loopback plus the host
-of the one provider you choose. Every outbound HTTP call goes through
+The default planner is the free offline **demo**. Optional intelligence comes
+only from free provider tiers you enable: Gemini, Groq, OpenRouter `:free`
+models, and Cloudflare Workers AI. The only network destination is loopback
+plus the hosts of the free providers you enable. Every outbound HTTP call goes through
 `brain/net/egress.py`. Passwords, card numbers, Canadian bank numbers, and
 other secrets are redacted locally before logs or the provider. Email and
 phone redaction is on by default (`redact_contact_info`). The safety gate

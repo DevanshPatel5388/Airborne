@@ -29,7 +29,7 @@ def build_session(*, pause: PauseSwitch | None = None) -> Session:
 
     pause = pause or PauseSwitch()
     config = load_runtime_config()
-    budget = Budget(limit_usd=config.per_task_usd)
+    budget = Budget(max_requests=config.max_requests_per_task)
     store = default_keystore()
     keys = {
         name: key

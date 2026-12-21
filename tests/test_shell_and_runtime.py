@@ -50,8 +50,8 @@ def test_paused_session_sends_nothing_to_mock_provider(tmp_path: Path, monkeypat
 def test_budget_asks_before_spending_more(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("AIRBORNE_DATA_DIR", str(tmp_path))
     session = Session(MockProvider())
-    session.budget.limit_usd = 0.0
-    session.budget.spent_usd = 0.0
+    session.budget.max_requests = 0
+    session.budget.requests = 0
     commands = session.run("hello")
     assert commands[0][1] == "confirm"
 

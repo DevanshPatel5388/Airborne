@@ -66,6 +66,7 @@ OUTBOUND: tuple[str, ...] = (
     "tweet",
     "comment",
     "upload",
+    "unsubscribe",
 )
 
 # System and permission changes that need confirmation.

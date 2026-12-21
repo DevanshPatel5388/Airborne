@@ -21,7 +21,7 @@ def _config(name: str = "", base_url: str = "") -> AirborneConfig:
             decision_model="",
             base_url=base_url,
         ),
-        per_task_usd=base.per_task_usd,
+        max_requests_per_task=base.max_requests_per_task,
         max_edge_px=base.max_edge_px,
         jpeg_quality=base.jpeg_quality,
         max_fps=base.max_fps,
@@ -48,7 +48,7 @@ def test_selected_provider_host_is_allowed_others_blocked() -> None:
     cfg = _config("demo")
     cfg = AirborneConfig(
         provider=cfg.provider,
-        per_task_usd=cfg.per_task_usd,
+        max_requests_per_task=cfg.max_requests_per_task,
         max_edge_px=cfg.max_edge_px,
         jpeg_quality=cfg.jpeg_quality,
         max_fps=cfg.max_fps,

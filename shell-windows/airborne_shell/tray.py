@@ -9,6 +9,13 @@ from airborne_shell.loop import handle_user_text, run_loop
 from airborne_shell.runtime import ShellRuntime
 
 
+def _request_cap_line() -> str:
+    from brain.runtime import load_runtime_config
+
+    config = load_runtime_config()
+    return f"task requests: max {config.max_requests_per_task}"
+
+
 def _quota_lines() -> list[str]:
     from brain.providers.quota import QuotaBook
     from brain.runtime import load_runtime_config
@@ -65,6 +72,7 @@ def run_tray(runtime: ShellRuntime) -> int:
     menu.addAction("Settings", lambda: _open_settings(overlay))
     for line in _quota_lines():
         menu.addAction(line)
+    menu.addAction(_request_cap_line())
     for mode in ("dry-run", "background", "drive", "guide"):
         menu.addAction(mode, lambda checked=False, value=mode: runtime.set_mode(value))
     menu.addAction("Quit", app.quit)

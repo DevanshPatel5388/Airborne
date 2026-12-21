@@ -1,27 +1,18 @@
-"""Per-task token and cost accounting."""
+"""Per-task request accounting. Money never applies."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
-# Conservative default prices in USD per million tokens.
-DEFAULT_PRICES = {
-    "planner_in": 3.0,
-    "planner_out": 15.0,
-    "decision_in": 0.15,
-    "decision_out": 0.60,
-}
+from dataclasses import dataclass
 
 
 @dataclass
 class Budget:
-    """Tracks spend for one task and stops when the cap is reached."""
+    """Tracks model requests for one task and stops at the request cap."""
 
-    limit_usd: float
-    spent_usd: float = 0.0
+    max_requests: int = 30
+    requests: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
-    prices: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_PRICES))
 
     def add(
         self,
@@ -29,28 +20,32 @@ class Budget:
         input_tokens: int,
         output_tokens: int,
         lane: str = "planner",
-    ) -> float:
-        """Add usage and return the incremental cost in USD."""
+    ) -> int:
+        """Count one request and return the running request total.
 
-        in_price = self.prices["decision_in" if lane == "decision" else "planner_in"]
-        out_price = self.prices["decision_out" if lane == "decision" else "planner_out"]
-        cost = (input_tokens / 1_000_000) * in_price + (output_tokens / 1_000_000) * out_price
+        Args:
+            input_tokens: Estimated or reported input tokens.
+            output_tokens: Estimated or reported output tokens.
+            lane: planner or decision. Kept for callers; unused for the cap.
+        """
+
+        del lane
         self.input_tokens += input_tokens
         self.output_tokens += output_tokens
-        self.spent_usd += cost
-        return cost
+        self.requests += 1
+        return self.requests
 
     def exceeded(self) -> bool:
-        """Return True when spend has reached the per-task cap."""
+        """Return True when this task has used its request cap."""
 
-        return self.spent_usd >= self.limit_usd
+        return self.requests >= self.max_requests
 
-    def snapshot(self) -> dict[str, float | int]:
+    def snapshot(self) -> dict[str, int]:
         """Return counters safe to show in the tray."""
 
         return {
-            "spent_usd": round(self.spent_usd, 6),
-            "limit_usd": self.limit_usd,
+            "requests": self.requests,
+            "max_requests": self.max_requests,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
         }

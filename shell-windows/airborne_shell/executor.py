@@ -6,9 +6,8 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 
-from brain.planner.elements import resolve_element
 from brain.privacy.types import AccessibleNode
-from brain.safety.gate import classify
+from brain.safety.resolve_then_classify import resolve_then_classify
 
 
 @dataclass
@@ -24,8 +23,9 @@ class Executor:
     def run(self, command: str, *, paused: bool, approved: bool = False) -> str:
         if paused:
             return "paused"
-        command = resolve_element(command, self.nodes)
-        decision = classify(command)
+        resolved = resolve_then_classify(command, self.nodes)
+        command = resolved.command
+        decision = resolved.decision
         if decision.verdict == "block":
             self.actions.append(f"block:{command}")
             return "block"

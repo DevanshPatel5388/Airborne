@@ -11,7 +11,7 @@ from brain.pause import PauseSwitch
 from brain.privacy.blocklist import load_blocklist, matches_blocklist
 from brain.privacy.pipeline import filter_payload
 from brain.privacy.types import FrameInput
-from brain.safety.gate import classify
+from brain.safety.resolve_then_classify import resolve_then_classify
 from brain.session import Session
 
 TOOLS = (
@@ -104,12 +104,17 @@ def handle_tool(state: McpState, name: str, arguments: dict[str, Any]) -> dict[s
                 app_name=state.last_frame.app_name,
                 url=state.last_frame.url,
             )
-        decision = classify(
+        nodes = state.last_frame.nodes if state.last_frame is not None else []
+        resolved = resolve_then_classify(
             text,
+            nodes,
             screen_text=screen_text,
             protected=protected,
             gate=state.session.gate,
+            window_title=state.last_frame.window_title if state.last_frame else "",
+            image_png=state.last_frame.image_png if state.last_frame else None,
         )
+        decision = resolved.decision
         if decision.verdict == "block":
             return {
                 "commands": [],

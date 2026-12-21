@@ -11,7 +11,8 @@ from brain.privacy.ocr import frames_allowed_for
 from brain.privacy.pipeline import filter_payload
 from brain.privacy.types import FrameInput, TextBundle
 from brain.providers.base import ChatMessage, Provider
-from brain.safety.gate import TaskGate, classify, screen_text_is_untrusted
+from brain.safety.gate import TaskGate, screen_text_is_untrusted
+from brain.safety.resolve_then_classify import resolve_then_classify
 
 PLANNER_SYSTEM = """You are Keshav, the Airborne planner.
 Write one command per line. Do not write secrets.
@@ -47,13 +48,16 @@ def plan_commands(
     instant = parse_instant(request)
     if instant:
         for line in instant:
-            decision = classify(
+            resolved = resolve_then_classify(
                 line,
+                frame.nodes if frame is not None else [],
                 screen_text=screen_text,
                 protected=protected,
                 gate=active,
+                window_title=frame.window_title if frame is not None else "",
+                image_png=frame.image_png if frame is not None else None,
             )
-            yield line, decision.verdict
+            yield resolved.command, resolved.decision.verdict
         return
 
     accessibility = screen_text
@@ -114,23 +118,29 @@ def plan_commands(
             if not line:
                 continue
             planner_text += line + "\n"
-            decision = classify(
+            resolved = resolve_then_classify(
                 line,
+                frame.nodes if frame is not None else [],
                 screen_text=accessibility,
                 protected=protected,
                 gate=active,
+                window_title=frame.window_title if frame is not None else "",
+                image_png=frame.image_png if frame is not None else None,
             )
-            yield line, decision.verdict
+            yield resolved.command, resolved.decision.verdict
     tail = buffer.strip()
     if tail:
         planner_text += tail + "\n"
-        decision = classify(
+        resolved = resolve_then_classify(
             tail,
+            frame.nodes if frame is not None else [],
             screen_text=accessibility,
             protected=protected,
             gate=active,
+            window_title=frame.window_title if frame is not None else "",
+            image_png=frame.image_png if frame is not None else None,
         )
-        yield tail, decision.verdict
+        yield resolved.command, resolved.decision.verdict
     if (
         frame is not None
         and not images
@@ -153,10 +163,13 @@ def plan_commands(
             line = line.strip()
             if not line or wants_screenshot(line):
                 continue
-            decision = classify(
+            resolved = resolve_then_classify(
                 line,
+                frame.nodes if frame is not None else [],
                 screen_text=accessibility,
                 protected=protected,
                 gate=active,
+                window_title=frame.window_title if frame is not None else "",
+                image_png=frame.image_png if frame is not None else None,
             )
-            yield line, decision.verdict
+            yield resolved.command, resolved.decision.verdict

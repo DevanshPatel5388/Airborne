@@ -9,7 +9,7 @@ from brain.planner.stream import plan_commands
 from brain.privacy.blocklist import load_blocklist, matches_blocklist
 from brain.privacy.pipeline import filter_payload
 from brain.privacy.text import redact_text
-from brain.privacy.types import FrameInput, TextBundle
+from brain.privacy.types import AccessibleNode, FrameInput, TextBundle
 from brain.providers.base import Provider
 from brain.replay.log import TimingLog
 from brain.safety.gate import TaskGate
@@ -29,7 +29,7 @@ class Session:
     ) -> None:
         self.provider = provider
         self.pause = pause or PauseSwitch()
-        self.budget = budget or Budget(limit_usd=0.50)
+        self.budget = budget or Budget(max_requests=30)
         self.audit = audit or AuditLog()
         self.timing = timing or TimingLog()
         self.gate = TaskGate()
@@ -37,6 +37,9 @@ class Session:
         self.saved_requests = 0
         self.last_frame_hash = ""
         self.last_commands: list[str] = []
+        self.last_nodes: list[AccessibleNode] = []
+        self.last_window_title = ""
+        self.last_app_name = ""
 
     def run(
         self,
@@ -52,7 +55,7 @@ class Session:
         if self.budget.exceeded():
             return [
                 (
-                    'say "Per-task budget reached. Resume only if you want to spend more."',
+                    'say "This task reached its request cap."',
                     "confirm",
                 )
             ]
@@ -141,6 +144,10 @@ class Session:
                 if item[0].startswith(("scroll", "press", "wait", "say", "done"))
             ] or [('say "Free quota used up for now"', "safe")]
         self.last_commands = [line for line, _verdict in commands]
+        if frame is not None:
+            self.last_nodes = list(frame.nodes)
+            self.last_window_title = frame.window_title
+            self.last_app_name = frame.app_name
         return commands
 
     def _skill_turn(self, request: str) -> list[tuple[str, str]] | None:
@@ -152,7 +159,13 @@ class Session:
                 return [('say "There is no command sequence to remember."', "safe")]
             from brain.skills import _safe_step
 
-            save_skill(name, [_safe_step(step) for step in self.last_commands])
+            save_skill(
+                name,
+                [_safe_step(step) for step in self.last_commands],
+                nodes=self.last_nodes,
+                window_title=self.last_window_title,
+                app_name=self.last_app_name,
+            )
             self.saved_requests += 1
             return [(f'say "Remembered {name}."', "safe")]
         skill = match_skill(request)
@@ -164,7 +177,11 @@ class Session:
             [str(item) for item in skill["params"]],
         )
         self.saved_requests += 1
-        return replay_steps(steps)
+        return replay_steps(
+            steps,
+            self.last_nodes,
+            window_title=self.last_window_title,
+        )
 
     def _instant_only(self, request: str) -> bool:
         from brain.planner.instant import parse_instant

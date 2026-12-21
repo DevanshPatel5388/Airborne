@@ -25,7 +25,7 @@ def build_provider(
     """Return the client for the selected provider.
 
     Args:
-        name: openai, anthropic, gemini, openrouter, openai-compatible, or mock.
+        name: demo, mock, gemini, groq, openrouter, or cloudflare.
         guard: Egress allowlist for this session.
         api_key: Key from the OS keychain. Ignored for mock.
         model: Planner or decision model id.
