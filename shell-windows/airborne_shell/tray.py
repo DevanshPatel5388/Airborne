@@ -1,53 +1,27 @@
-"""Windows tray and Keshav overlay. Imported only on Windows."""
+"""Windows tray, main window, and click-through Keshav overlay."""
 
 from __future__ import annotations
 
 import threading
 
 from airborne_shell.consent import grant_consent, has_consent
-from airborne_shell.loop import handle_user_text, run_loop
+from airborne_shell.controller import ShellController
+from airborne_shell.loop import run_loop
 from airborne_shell.runtime import ShellRuntime
-
-
-def _request_cap_line() -> str:
-    from brain.runtime import load_runtime_config
-
-    config = load_runtime_config()
-    return f"task requests: max {config.max_requests_per_task}"
-
-
-def _quota_lines() -> list[str]:
-    from brain.providers.quota import QuotaBook
-    from brain.runtime import load_runtime_config
-
-    config = load_runtime_config()
-    book = QuotaBook(limits=config.quota_limits)
-    names = config.free_providers or ("gemini", "groq", "openrouter", "cloudflare")
-    lines = []
-    for name in names:
-        snap = book.remaining(name)
-        lines.append(f"{name} quota: {snap.minute_left}/min, {snap.day_left}/day")
-    return lines
+from airborne_shell.window import build_window
 
 
 def run_tray(runtime: ShellRuntime) -> int:
-    """Show a blue tray tooltip, Keshav overlay, and the capture loop."""
+    """Show the main window, tray icon, and Keshav overlay."""
 
-    from brain.settings import contact_info_enabled, set_cloud_speech, set_redact_contact_info
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import (
         QApplication,
-        QCheckBox,
-        QDialog,
-        QDialogButtonBox,
         QHBoxLayout,
         QLabel,
-        QLineEdit,
         QMenu,
         QMessageBox,
-        QPushButton,
         QSystemTrayIcon,
-        QVBoxLayout,
         QWidget,
     )
 
@@ -63,96 +37,54 @@ def run_tray(runtime: ShellRuntime) -> int:
             return 1
         grant_consent()
 
+    controller = ShellController(runtime)
+    window = build_window(controller)
+    window.show()
+
     tray = QSystemTrayIcon()
     tray.setToolTip("Airborne · Keshav")
     tray.setVisible(True)
     menu = QMenu()
-    menu.addAction("Pause", runtime.toggle_pause)
-    menu.addAction("Live talk", lambda: runtime.set_live_talk(not runtime.live_talk))
-    menu.addAction("Settings", lambda: _open_settings(overlay))
-    for line in _quota_lines():
-        menu.addAction(line)
-    menu.addAction(_request_cap_line())
-    for mode in ("dry-run", "background", "drive", "guide"):
-        menu.addAction(mode, lambda checked=False, value=mode: runtime.set_mode(value))
+    def start_from_tray() -> None:
+        text = window.task_input.text().strip()
+        if text:
+            controller.start_task(text)
+            window.refresh()
+        else:
+            window.show()
+            window.task_input.setFocus()
+
+    menu.addAction("Start task", start_from_tray)
+    menu.addAction("Pause/Resume", lambda: (controller.toggle_pause(), window.refresh()))
+    menu.addAction("Stop", lambda: (controller.stop_task(), window.refresh()))
+    for mode in ("dry-run", "guide", "drive", "background"):
+        menu.addAction(
+            mode,
+            lambda checked=False, value=mode: (
+                controller.set_mode(value),
+                window.refresh(),
+            ),
+        )
+    menu.addAction("Open window", window.show)
+    menu.addAction("Settings", window.show)
+    menu.addAction("Getting started", window.show)
     menu.addAction("Quit", app.quit)
     tray.setContextMenu(menu)
 
     overlay = QWidget()
-    overlay.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+    overlay.setWindowFlags(
+        Qt.FramelessWindowHint
+        | Qt.WindowStaysOnTopHint
+        | Qt.Tool
+        | Qt.WindowTransparentForInput
+    )
+    overlay.setAttribute(Qt.WA_TransparentForMouseEvents, True)
     layout = QHBoxLayout(overlay)
     label = QLabel("Keshav", overlay)
-    label.setStyleSheet("color: #E6EEFF; background: #0B1220; padding: 6px;")
-    ask = QLineEdit(overlay)
-    ask.setPlaceholderText("Ask Keshav")
-    send = QPushButton("Go", overlay)
+    label.setStyleSheet("color: #E6EEFF; background: #2563EB; padding: 6px; border-radius: 8px;")
     layout.addWidget(label)
-    layout.addWidget(ask)
-    layout.addWidget(send)
-    overlay.resize(360, 40)
+    overlay.resize(120, 36)
     overlay.show()
-
-    def submit() -> None:
-        text = ask.text().strip()
-        if not text:
-            return
-        from airborne_shell.loop import _connect
-
-        handle_user_text(runtime, text, _connect())
-        ask.clear()
-        refresh()
-
-    def refresh() -> None:
-        badge = runtime.pause.badge()
-        label.setText(badge or runtime.hover())
-        tray.setToolTip(badge or "Airborne · Keshav")
-        if runtime.pending_confirm:
-            answer = QMessageBox.question(
-                overlay,
-                "Airborne",
-                f"Keshav wants to run:\n{runtime.pending_confirm}\nAllow this?",
-            )
-            if answer == QMessageBox.StandardButton.Yes:
-                runtime.approve()
-            else:
-                runtime.pending_confirm = None
-
-    send.clicked.connect(submit)
-    ask.returnPressed.connect(submit)
-
-    def _open_settings(parent: QWidget) -> None:
-        from brain.skills import list_skills
-        from PySide6.QtWidgets import QListWidget, QTabWidget
-
-        dialog = QDialog(parent)
-        dialog.setWindowTitle("Airborne settings")
-        box = QVBoxLayout(dialog)
-        tabs = QTabWidget(dialog)
-        privacy = QWidget(dialog)
-        privacy_box = QVBoxLayout(privacy)
-        contact = QCheckBox("Redact email addresses and phone numbers", privacy)
-        contact.setChecked(contact_info_enabled())
-        privacy_box.addWidget(contact)
-        cloud = QCheckBox(
-            "Optional free cloud speech-to-text (off by default)",
-            privacy,
-        )
-        from brain.runtime import load_runtime_config
-
-        cloud.setChecked(load_runtime_config().cloud_speech)
-        privacy_box.addWidget(cloud)
-        skills = QListWidget(dialog)
-        for name in list_skills():
-            skills.addItem(name)
-        tabs.addTab(privacy, "Privacy")
-        tabs.addTab(skills, "Skills")
-        box.addWidget(tabs)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save, dialog)
-        buttons.accepted.connect(dialog.accept)
-        box.addWidget(buttons)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            set_redact_contact_info(contact.isChecked())
-            set_cloud_speech(cloud.isChecked())
 
     from airborne_shell.hotkeys import start_hotkeys
 
@@ -161,36 +93,33 @@ def run_tray(runtime: ShellRuntime) -> int:
     def talk_start() -> None:
         talk_started["on"] = True
         runtime.state = "listening"
+        window.refresh()
 
     def talk_end() -> None:
         if not talk_started["on"]:
             return
         talk_started["on"] = False
         runtime.state = "thinking"
-        from airborne_shell.loop import _connect, send_talk
-        from airborne_shell.voice import record_seconds
-
-        send_talk(runtime, record_seconds(2.5), _connect())
+        controller.talk()
+        window.refresh()
 
     listener = start_hotkeys(
-        on_pause=runtime.toggle_pause,
+        on_pause=lambda: (controller.toggle_pause(), window.refresh()),
         on_talk_start=talk_start,
         on_talk_end=talk_end,
-        on_esc=runtime.esc,
+        on_esc=lambda now: (runtime.esc(now) and controller.stop_task(), window.refresh()),
         on_private=runtime.toggle_private_mode,
     )
     if listener is None:
         tray.showMessage(
             "Airborne",
             "Hotkeys failed: pause, push-to-talk, Private mode, Esc-twice. "
-            "Tray Pause still works.",
+            "The window buttons still work.",
         )
 
     from airborne_shell.companion import CompanionMotion
 
     motion = CompanionMotion()
-    send.clicked.connect(motion.click)
-    overlay.mousePressEvent = lambda _event: motion.click()
 
     def follow() -> None:
         from PySide6.QtGui import QCursor
@@ -203,17 +132,20 @@ def run_tray(runtime: ShellRuntime) -> int:
         x, y = motion.step(point.x() + 18, point.y() + 18)
         overlay.move(x, y)
         label.setStyleSheet(
-            f"color: #E6EEFF; background: {motion.colour()}; padding: 6px;"
+            f"color: #E6EEFF; background: {motion.colour()}; padding: 6px; border-radius: 8px;"
         )
         if motion.bubble:
             label.setText(motion.bubble)
+        else:
+            label.setText("Keshav")
         if motion.ripple:
             label.setStyleSheet(
                 "color: #E6EEFF; background: #38BDF8; padding: 8px; border: 2px solid #E6EEFF;"
             )
+        window.refresh()
 
     timer = QTimer()
-    timer.timeout.connect(refresh)
+    timer.timeout.connect(window.refresh)
     timer.start(400)
     motion_timer = QTimer()
     motion_timer.timeout.connect(follow)
@@ -221,4 +153,14 @@ def run_tray(runtime: ShellRuntime) -> int:
 
     worker = threading.Thread(target=run_loop, args=(runtime,), daemon=True)
     worker.start()
+
+    def shutdown() -> None:
+        overlay.close()
+        window.close()
+        tray.hide()
+        host = getattr(runtime, "brain_host", None)
+        if host is not None:
+            host.stop()
+
+    app.aboutToQuit.connect(shutdown)
     return app.exec()
