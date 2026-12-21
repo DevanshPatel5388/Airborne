@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 
 from brain.planner.instant import parse_instant
+from brain.privacy.ocr import frames_allowed_for
 from brain.privacy.pipeline import filter_payload
 from brain.privacy.types import FrameInput, TextBundle
 from brain.providers.base import ChatMessage, Provider
@@ -55,9 +56,13 @@ def plan_commands(
     if frame is not None:
         filtered = filter_payload(frame, TextBundle(notes=notes), run_ocr=True)
         accessibility = filtered.accessibility or accessibility
-        images = [filtered.image_png]
         notes = filtered.notes
         protected = protected or filtered.protected
+        provider_name = getattr(provider, "name", "") if provider is not None else ""
+        if frames_allowed_for(provider_name):
+            images = [filtered.image_png]
+        else:
+            images = []
 
     if provider is None:
         yield 'say "No planner model is configured."', "block"

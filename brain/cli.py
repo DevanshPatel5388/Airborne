@@ -135,19 +135,44 @@ def _doctor() -> int:
         print(f"config error: {exc}", file=sys.stderr)
         return 1
 
-    provider = config.provider.name or "(none selected)"
+    from brain.keystore import default_keystore
+    from brain.privacy.ocr import TESSERACT_MISSING, tesseract_info
+
+    provider = config.provider.name or "demo"
     print(f"Airborne {__version__}")
     print(f"companion: {config.companion_name}")
     print(f"provider: {provider}")
+    if provider in {"", "demo"}:
+        print("Demo planner active. Run airborne setup to use your own AI.")
     print(f"planner model: {config.provider.planner_model or '(unset)'}")
     print(f"decision model: {config.provider.decision_model or '(unset)'}")
     print(f"paused: {PAUSE.paused()}")
+    info = tesseract_info()
+    if info is None:
+        print(TESSERACT_MISSING)
+    else:
+        print(f"Tesseract found: {info[0]} ({info[1]})")
+    key_present = bool(default_keystore().get())
+    print(f"API key in keychain: {'yes' if key_present else 'no'}")
+    print(f"pause hotkey: {config.pause_hotkey}")
+    registered = _hotkey_registered()
+    print(f"hotkey listener registered: {'yes' if registered else 'no'}")
+    print(f"redact contact info: {'on' if config.redact_contact_info else 'off'}")
     print("allowed hosts:")
     for host in sorted(guard.allowed_hosts()):
         print(f"  {host}")
     print("API keys are read from the OS keychain, never from files.")
     guard.close()
     return 0
+
+
+def _hotkey_registered() -> bool:
+    try:
+        from airborne_shell.hotkeys import hotkey_listener_registered
+
+        return hotkey_listener_registered()
+    except Exception:
+        return False
 
 
 if __name__ == "__main__":

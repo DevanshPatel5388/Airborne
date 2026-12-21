@@ -12,16 +12,20 @@ The default planner is the free offline **demo**. A local model on
 `127.0.0.1` is also free. Paid cloud providers are optional and unused unless
 you set them yourself. The only network destination is loopback plus the host
 of the one provider you choose. Every outbound HTTP call goes through
-`brain/net/egress.py`. Passwords, card numbers, and other secrets are redacted
-locally before logs or the provider. Pause with `Ctrl+Alt+P`. See `PRIVACY.md`
-and `SECURITY.md`.
+`brain/net/egress.py`. Passwords, card numbers, Canadian bank numbers, and
+other secrets are redacted locally before logs or the provider. Email and
+phone redaction is on by default (`redact_contact_info`). The safety gate
+confirms financial, destructive, outbound, and permission actions, blocks
+credentials and shell commands, and raises trust after a prompt-injection
+page. Pause with `Ctrl+Alt+P`. See `PRIVACY.md` and `SECURITY.md`.
 
 ## Requirements
 
 - Python 3.11 or later
 - Windows 11 for the tray shell
 - macOS 14 or later for the Swift shell (`make app` in `shell-macos`)
-- Optional: Tesseract OCR on PATH for live frame redaction
+- Tesseract OCR on PATH for frame redaction. Without it, cloud providers do
+  not receive frames. `airborne doctor` reports the Tesseract path or a warning.
 
 ## Setup on Windows (PowerShell)
 

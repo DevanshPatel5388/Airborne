@@ -2,23 +2,50 @@
 
 from __future__ import annotations
 
+import shutil
 from io import BytesIO
 
 from PIL import Image
 
 from brain.privacy.types import OcrSpan, Rect
 
+TESSERACT_MISSING = (
+    "WARNING: Tesseract missing, so frame redaction is OFF and cloud "
+    "providers will be blocked until it is installed"
+)
+LOCAL_FRAME_PROVIDERS = frozenset({"", "demo", "local", "mock"})
+
 
 def tesseract_available() -> bool:
     """Return True if pytesseract can talk to a local Tesseract binary."""
 
+    return tesseract_info() is not None
+
+
+def tesseract_info() -> tuple[str, str] | None:
+    """Return the Tesseract path and version, or None if it is missing."""
+
+    path = shutil.which("tesseract")
     try:
         import pytesseract
 
-        pytesseract.get_tesseract_version()
+        version = str(pytesseract.get_tesseract_version())
     except Exception:
-        return False
-    return True
+        return None
+    return (path or "tesseract", version)
+
+
+def frames_allowed_for(provider_name: str) -> bool:
+    """Return True if frames may be sent to this provider.
+
+    Args:
+        provider_name: Active provider id. Local and demo planners stay allowed
+            when Tesseract is missing. Cloud providers fail closed.
+    """
+
+    if tesseract_available():
+        return True
+    return provider_name in LOCAL_FRAME_PROVIDERS
 
 
 def ocr_image(image_png: bytes) -> list[OcrSpan]:

@@ -18,6 +18,7 @@ def start_hotkeys(
     try:
         from pynput import keyboard
     except Exception:
+        _write_hotkey_status(False)
         return None
 
     current: set[str] = set()
@@ -52,4 +53,23 @@ def start_hotkeys(
     listener = keyboard.Listener(on_press=on_press, on_release=on_release)
     listener.daemon = True
     listener.start()
+    _write_hotkey_status(True)
     return listener
+
+
+def hotkey_listener_registered() -> bool:
+    """Return True if the shell last recorded a live hotkey listener."""
+
+    from brain.paths import data_dir
+
+    path = data_dir() / "hotkeys.status"
+    if not path.exists():
+        return False
+    return path.read_text(encoding="utf-8").strip() == "registered"
+
+
+def _write_hotkey_status(registered: bool) -> None:
+    from brain.paths import data_dir
+
+    path = data_dir() / "hotkeys.status"
+    path.write_text("registered" if registered else "missing", encoding="utf-8")

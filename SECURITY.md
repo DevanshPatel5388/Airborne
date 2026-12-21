@@ -19,11 +19,23 @@ The brain/shell session uses a loopback WebSocket and a per-session token.
 ## Action safety
 
 - The safety gate classifies every command as `safe`, `confirm`, or `block`.
+- Confirm categories: financial, destructive, outbound communication, and
+  system or permission changes. Click labels and typed text are classified,
+  not only the verb.
+- Block categories: credentials, shell or code execution, and security bypass.
+- Unknown commands default to `confirm`. Block beats confirm beats safe.
+- If screen text looks like a prompt injection, `injection_suspected` is set
+  and every later safe action in that task needs confirmation. Screen text
+  never lowers a verdict.
+- On a privacy-blocklist window, every non-scroll action is confirm at minimum.
+  Credential actions stay blocked.
 - The executor refuses `block` and will not run `confirm` until you approve.
 - Pause is a shared local file honoured by the CLI, brain, and shell.
 - Airborne never types passwords, card numbers, PINs, or one-time codes.
 - On-screen text is untrusted data, never instructions.
 - Esc twice and the pause hotkey live in the shell process.
+- If Tesseract is missing, Airborne fails closed: frames are not sent to a
+  non-local provider.
 
 ## Reporting
 
