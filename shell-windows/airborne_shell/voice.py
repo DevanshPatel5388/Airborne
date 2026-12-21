@@ -1,4 +1,4 @@
-"""Free local voice capture and playback. No cloud speech."""
+"""Free local voice capture and playback. Cloud speech stays off by default."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import io
 import wave
 from collections.abc import Callable
 
-from brain.speech import speak, transcribe_os
+from brain.speech import speak, transcribe
 
 
 class VoiceSession:
@@ -31,7 +31,7 @@ class VoiceSession:
 
     def transcribe(self, audio: bytes | None = None) -> str:
         payload = audio if audio is not None else b"".join(self.chunks)
-        return transcribe_os(payload, cloud=False)
+        return transcribe(payload)
 
     def say(self, text: str) -> str:
         return speak(text, cloud=False)
@@ -54,7 +54,7 @@ def listen_once(on_partial: Callable[[str], None] | None = None) -> str:
     """Capture one utterance and return the OS transcript."""
 
     audio = record_seconds(3.0)
-    text = transcribe_os(audio, cloud=False)
+    text = transcribe(audio)
     if on_partial and text:
         on_partial(text)
     return text

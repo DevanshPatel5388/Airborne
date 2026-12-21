@@ -72,7 +72,16 @@ class FreeRouter:
         return self._route(DECISION_ORDER, messages, None, stream, self.decision_models)
 
     def transcribe(self, audio: bytes) -> str:
-        raise RuntimeError("cloud speech stays off unless a later free toggle enables it")
+        """Transcribe with free Groq Whisper. Callers must keep the toggle off by default."""
+
+        name = "groq"
+        if name in self.disabled or name not in self.keys or not self.quota.available(name):
+            return ""
+        model = "whisper-large-v3-turbo"
+        assert_free_model(name, model, extra=self.extra_models.get(name))
+        client = self._client(name, self.decision_models.get(name, model))
+        self.quota.record(name)
+        return client.transcribe(audio)
 
     def _route(
         self,

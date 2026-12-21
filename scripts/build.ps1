@@ -11,9 +11,10 @@ Set-Location $Root
 if (-not (Test-Path ".\.venv\Scripts\python.exe")) {
     python -m venv .venv
 }
-.\.venv\Scripts\python.exe -m pip install "pyinstaller==6.11.1"
+.\.venv\Scripts\python.exe -m pip install -e ".[windows,build]"
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --windowed --name Airborne `
-    --paths brain --paths shell-windows `
+    --paths . --paths shell-windows `
+    --hidden-import brain --hidden-import airborne_shell `
     shell-windows\airborne_shell\app.py
 
 $Dist = Join-Path $Root "dist\Airborne"

@@ -53,8 +53,55 @@ def test_keshav_motion_bubble_and_colours() -> None:
     assert motion.ripple == 12
 
 
+def test_groq_whisper_stays_on_the_free_allowlist() -> None:
+    from brain.providers.free_guard import assert_free_model
+
+    assert assert_free_model("groq", "whisper-large-v3-turbo") == "whisper-large-v3-turbo"
+
+
+def test_groq_whisper_request_uses_free_model() -> None:
+    import httpx
+    from brain.net.egress import EgressGuard
+    from brain.providers.factory import build_provider
+
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["body"] = request.content.decode("latin1")
+        return httpx.Response(200, json={"text": "open notepad"})
+
+    guard = EgressGuard("api.groq.com", transport=httpx.MockTransport(handler))
+    provider = build_provider(
+        name="groq",
+        guard=guard,
+        api_key="k",
+        model="openai/gpt-oss-20b",
+    )
+    assert provider.transcribe(b"wav") == "open notepad"
+    assert seen["url"].endswith("/audio/transcriptions")
+    assert "whisper-large-v3-turbo" in seen["body"]
+    assert "whisper-1" not in seen["body"]
+    guard.close()
+
+
+def test_openrouter_client_refuses_cloud_speech() -> None:
+    import pytest
+    from brain.net.egress import EgressGuard
+    from brain.providers.factory import build_provider
+
+    provider = build_provider(
+        name="openrouter",
+        guard=EgressGuard("openrouter.ai"),
+        api_key="k",
+        model="meta-llama/llama-3.2-3b-instruct:free",
+    )
+    with pytest.raises(RuntimeError, match="Groq Whisper"):
+        provider.transcribe(b"wav")
+
+
 def test_build_script_documents_smartscreen() -> None:
     text = Path("scripts/build.ps1").read_text(encoding="utf-8")
-    assert "pyinstaller==6.11.1" in text
+    assert '".[windows,build]"' in text or ".[windows,build]" in text
     assert "SmartScreen" in text
     assert "StartMenu" in text

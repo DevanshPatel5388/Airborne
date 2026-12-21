@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from brain.pause import PauseSwitch
 from brain.privacy.types import FrameInput
 from brain.session import Session
-from brain.speech import speak, transcribe_os
+from brain.speech import speak, transcribe
 
 
 @dataclass
@@ -50,7 +50,7 @@ class LiveSession:
 
         if self.pause.paused() or not self.active:
             return LiveTurn(transcript="", commands=[])
-        transcript = text or transcribe_os(audio, cloud=False)
+        transcript = text or transcribe(audio)
         if not transcript:
             return LiveTurn(transcript="", commands=[])
         if transcript.strip().lower() in {"stop", "pause", "cancel"}:

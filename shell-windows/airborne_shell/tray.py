@@ -180,6 +180,8 @@ def run_tray(runtime: ShellRuntime) -> int:
     from airborne_shell.companion import CompanionMotion
 
     motion = CompanionMotion()
+    send.clicked.connect(motion.click)
+    overlay.mousePressEvent = lambda _event: motion.click()
 
     def follow() -> None:
         from PySide6.QtGui import QCursor
@@ -196,6 +198,10 @@ def run_tray(runtime: ShellRuntime) -> int:
         )
         if motion.bubble:
             label.setText(motion.bubble)
+        if motion.ripple:
+            label.setStyleSheet(
+                "color: #E6EEFF; background: #38BDF8; padding: 8px; border: 2px solid #E6EEFF;"
+            )
 
     timer = QTimer()
     timer.timeout.connect(refresh)

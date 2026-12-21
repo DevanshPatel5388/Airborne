@@ -55,13 +55,18 @@ class OpenAICompatibleProvider:
         return ChatResult(text=text, input_tokens=inp, output_tokens=out)
 
     def transcribe(self, audio: bytes) -> str:
+        if self.name != "groq":
+            raise RuntimeError("cloud speech is only available through free Groq Whisper")
+        from brain.providers.free_guard import assert_free_model
+
+        model = assert_free_model("groq", "whisper-large-v3-turbo")
         url = f"{self.base_url}/audio/transcriptions"
         headers = {"Authorization": f"Bearer {self.api_key}"}
         response = self.guard.post(
             url,
             headers=headers,
             files={"file": ("speech.wav", audio, "audio/wav")},
-            data={"model": "whisper-1"},
+            data={"model": model, "response_format": "json"},
         )
         response.raise_for_status()
         payload = response.json()

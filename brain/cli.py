@@ -264,7 +264,6 @@ def _live_hotkeys() -> bool:
 def _sample_perf(seconds: float) -> tuple[float, float]:
     """Sample this process CPU percent and RAM in MB."""
 
-    import os
     import time
 
     start = time.perf_counter()
@@ -274,16 +273,54 @@ def _sample_perf(seconds: float) -> tuple[float, float]:
         time.sleep(0.05)
     elapsed = max(0.001, time.perf_counter() - start)
     cpu = ((time.process_time() - start_cpu) / elapsed) * 100.0
-    ram = 0.0
+    return cpu, _ram_mb()
+
+
+def _ram_mb() -> float:
+    """Return this process resident memory in megabytes."""
+
+    import os
+    import sys
+
+    if sys.platform == "win32":
+        return _windows_ram_mb()
     status = f"/proc/{os.getpid()}/status"
     try:
         for line in open(status, encoding="utf-8"):
             if line.startswith("VmRSS:"):
-                ram = int(line.split()[1]) / 1024.0
-                break
+                return int(line.split()[1]) / 1024.0
     except OSError:
-        ram = 0.0
-    return cpu, ram
+        return 0.0
+    return 0.0
+
+
+def _windows_ram_mb() -> float:
+    """Read the Windows working set for this process."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    counters = Counters()
+    counters.cb = ctypes.sizeof(Counters)
+    handle = ctypes.windll.kernel32.GetCurrentProcess()
+    ok = ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
+    if not ok:
+        return 0.0
+    return counters.WorkingSetSize / (1024.0 * 1024.0)
 
 
 def _hotkey_registered() -> bool:

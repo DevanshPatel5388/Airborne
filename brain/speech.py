@@ -22,6 +22,21 @@ def speak(text: str, *, cloud: bool = False) -> str:
     return text
 
 
+def transcribe(audio: bytes) -> str:
+    """Transcribe with the OS engine, or free Groq Whisper when the toggle is on."""
+
+    if _cloud_speech_allowed():
+        provider = _cloud_speech_provider()
+        if provider is not None:
+            try:
+                text = transcribe_os(audio, cloud=True, cloud_provider=provider)
+            except Exception:
+                text = ""
+            if text:
+                return text
+    return transcribe_os(audio, cloud=False)
+
+
 def transcribe_os(
     audio: bytes,
     *,
@@ -65,6 +80,20 @@ def _cloud_speech_allowed() -> bool:
     except Exception:
         return False
     return bool(config.cloud_speech) and "groq" in config.free_providers
+
+
+def _cloud_speech_provider() -> Provider | None:
+    """Return the free router when Groq is enabled and keyed."""
+
+    try:
+        from brain.runtime import build_session
+
+        provider = build_session().provider
+    except Exception:
+        return None
+    if getattr(provider, "name", "") == "router" and hasattr(provider, "transcribe"):
+        return provider
+    return None
 
 
 def _transcribe_windows(audio: bytes) -> str:

@@ -86,6 +86,9 @@ def handle_user_text(runtime: ShellRuntime, text: str, link: BrainLink | None) -
         if commands:
             for item in commands:
                 line = item[0] if isinstance(item, (list, tuple)) else str(item)
+                if "Free quota used up" in str(line):
+                    runtime.quota_used_up = True
+                    runtime.state = "quota"
                 result = runtime.act(str(line))
         else:
             line = str(reply["payload"].get("line") or "")

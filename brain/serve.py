@@ -14,7 +14,7 @@ from brain.privacy.types import FrameInput
 from brain.protocol import decode, envelope
 from brain.runtime import build_session
 from brain.session import Session
-from brain.speech import transcribe_os
+from brain.speech import transcribe
 
 
 class BrainServer:
@@ -127,7 +127,7 @@ class BrainServer:
                         },
                     )
                 return envelope("transcript", {"text": turn.transcript})
-            text = str(payload.get("text") or "") or transcribe_os(audio, cloud=False)
+            text = str(payload.get("text") or "") or transcribe(audio)
             return envelope("transcript", {"text": text})
         if msg_type == "frame":
             raw = str(payload.get("png_b64") or payload.get("jpeg_b64") or "")
