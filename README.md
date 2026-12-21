@@ -72,6 +72,7 @@ on the labelled free-provider toggle.
 .\.venv\Scripts\airborne.exe doctor
 .\.venv\Scripts\airborne.exe doctor --live
 .\.venv\Scripts\airborne.exe doctor --perf
+.\.venv\Scripts\airborne.exe selftest
 .\.venv\Scripts\airborne.exe pause
 .\.venv\Scripts\airborne.exe resume
 .\.venv\Scripts\airborne.exe replay

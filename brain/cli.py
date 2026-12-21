@@ -52,6 +52,9 @@ def main(argv: list[str] | None = None) -> int:
     evaluate.add_argument("--free", action="store_true", help="Use enabled free providers")
     evaluate.add_argument("--dry-run", action="store_true", help="Plan only, take no actions")
     evaluate.add_argument("--limit", type=int, default=3, help="Max tasks for a free run")
+    selftest = sub.add_parser("selftest", help="Run the Windows readiness self-test")
+    selftest.add_argument("--offline", action="store_true", help="Skip interactive hotkey prompts")
+    selftest.add_argument("--fast", action="store_true", help="Use a short perf sample")
     args = parser.parse_args(argv)
 
     if args.version:
@@ -63,6 +66,8 @@ def main(argv: list[str] | None = None) -> int:
         return _models(refresh=bool(args.refresh), apply=bool(args.apply), yes=bool(args.yes))
     if args.command == "skills":
         return _skills(args.action, args.name)
+    if args.command == "selftest":
+        return _selftest(offline=bool(args.offline), fast=bool(args.fast))
     if args.command == "eval":
         return _eval(
             mock=bool(args.mock),
@@ -289,6 +294,17 @@ def _models(*, refresh: bool, apply: bool = False, yes: bool = False) -> int:
     elif review.replacements:
         print("No config changes were made. Re-run with --apply after you confirm.")
     return 0
+
+
+def _selftest(*, offline: bool, fast: bool) -> int:
+    """Run the self-test, print PASS/FAIL lines, and save the report."""
+
+    from brain.selftest import format_report, run_selftest
+
+    interactive = False if offline else None
+    steps, path = run_selftest(interactive=interactive, fast=fast or offline)
+    print(format_report(steps, path))
+    return 0 if all(step.passed for step in steps) else 1
 
 
 def _eval(*, mock: bool, free: bool, dry_run: bool, limit: int) -> int:
