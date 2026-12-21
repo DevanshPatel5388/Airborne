@@ -46,12 +46,17 @@ def _uia_snapshot(limit: int) -> list[AccessibleNode]:
             bounds = Rect(rect.left, rect.top, rect.width(), rect.height())
         except Exception:
             bounds = None
+        enabled = bool(getattr(info, "enabled", True))
+        focused = bool(getattr(info, "has_keyboard_focus", False))
         node = AccessibleNode(
             role=role or "unknown",
             name=name,
             value="" if is_password else value,
             bounds=bounds,
             is_password=is_password,
+            enabled=enabled,
+            focused=focused,
+            element_id=len(nodes) + 1,
         )
         if is_secure_field(node):
             node = AccessibleNode(
@@ -60,6 +65,9 @@ def _uia_snapshot(limit: int) -> list[AccessibleNode]:
                 value="",
                 bounds=node.bounds,
                 is_password=True,
+                enabled=node.enabled,
+                focused=node.focused,
+                element_id=node.element_id,
             )
         nodes.append(node)
     return nodes

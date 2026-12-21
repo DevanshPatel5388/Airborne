@@ -33,6 +33,9 @@ class Session:
         self.audit = audit or AuditLog()
         self.timing = timing or TimingLog()
         self.gate = TaskGate()
+        self.plan_cache: dict[str, list[tuple[str, str]]] = {}
+        self.saved_requests = 0
+        self.last_frame_hash = ""
 
     def run(
         self,
@@ -82,17 +85,29 @@ class Session:
                 pass
             else:
                 return [('say "Free quota used up for now"', "safe")]
-        commands = list(
-            plan_commands(
-                request,
-                frame=safe_frame,
-                provider=self.provider,
-                paused=self.pause.paused,
-                gate=self.gate,
-                protected=protected,
-                screen_text=screen_text,
+        cache_key = f"{request}\n{screen_text}"
+        saved = 0
+        if cache_key in self.plan_cache and self._instant_only(request) is False:
+            commands = list(self.plan_cache[cache_key])
+            saved = 1
+            self.saved_requests += 1
+        else:
+            commands = list(
+                plan_commands(
+                    request,
+                    frame=safe_frame,
+                    provider=self.provider,
+                    paused=self.pause.paused,
+                    gate=self.gate,
+                    protected=protected,
+                    screen_text=screen_text,
+                )
             )
-        )
+            if commands and not self._instant_only(request):
+                self.plan_cache[cache_key] = list(commands)
+        if self._instant_only(request):
+            saved = 1
+            self.saved_requests += 1
         if self.pause.paused():
             return []
         if not approved:
@@ -107,7 +122,14 @@ class Session:
         self.audit.record("planner", clean, image_bytes=image_bytes)
         tokens = estimate_tokens(clean, image_bytes)
         self.budget.add(input_tokens=tokens, output_tokens=tokens, lane="planner")
-        self.timing.write("plan", observe_ms=1, infer_ms=1, dispatch_ms=1, feedback_ms=1)
+        self.timing.write(
+            "plan",
+            observe_ms=1,
+            infer_ms=1,
+            dispatch_ms=1,
+            feedback_ms=1,
+            saved=saved,
+        )
         if getattr(self.provider, "quota_exhausted", False):
             commands = [
                 item

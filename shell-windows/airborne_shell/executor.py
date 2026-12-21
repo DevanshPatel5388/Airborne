@@ -6,6 +6,8 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 
+from brain.planner.elements import resolve_element
+from brain.privacy.types import AccessibleNode
 from brain.safety.gate import classify
 
 
@@ -17,10 +19,12 @@ class Executor:
     actions: list[str] = field(default_factory=list)
     held_keys: list[str] = field(default_factory=list)
     live: bool = False
+    nodes: list[AccessibleNode] = field(default_factory=list)
 
     def run(self, command: str, *, paused: bool, approved: bool = False) -> str:
         if paused:
             return "paused"
+        command = resolve_element(command, self.nodes)
         decision = classify(command)
         if decision.verdict == "block":
             self.actions.append(f"block:{command}")
@@ -55,7 +59,7 @@ def _drive(command: str) -> None:
     if not parts:
         return
     verb = parts[0]
-    if verb == "open":
+    if verb in {"open", "close", "switch"}:
         _open_target(command.split(" ", 1)[1].strip().strip('"'))
         return
     try:

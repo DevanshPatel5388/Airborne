@@ -24,6 +24,11 @@ VERBS = frozenset(
         "point",
         "task",
         "note",
+        "close",
+        "switch",
+        "find",
+        "shot",
+        "speak",
     }
 )
 

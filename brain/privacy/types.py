@@ -33,6 +33,9 @@ class AccessibleNode:
     value: str = ""
     bounds: Rect | None = None
     is_password: bool = False
+    enabled: bool = True
+    focused: bool = False
+    element_id: int = 0
 
 
 @dataclass(frozen=True)

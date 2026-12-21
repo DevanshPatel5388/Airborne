@@ -214,6 +214,11 @@ KNOWN_VERBS: frozenset[str] = frozenset(
         "point",
         "task",
         "note",
+        "close",
+        "switch",
+        "find",
+        "shot",
+        "speak",
     }
 )
 

@@ -17,6 +17,41 @@ def load_image(image_png: bytes) -> Image.Image:
     return Image.open(BytesIO(image_png)).convert("RGB")
 
 
+def budget_frame(
+    image_png: bytes,
+    *,
+    windows: list[WindowInfo] | None = None,
+    max_edge_px: int = 768,
+    jpeg_quality: int = 70,
+) -> bytes:
+    """Crop to the focused window, downscale, and encode as JPEG.
+
+    Args:
+        image_png: Source frame.
+        windows: Visible windows. The focused window is cropped when present.
+        max_edge_px: Longest edge after downscale.
+        jpeg_quality: JPEG quality.
+    """
+
+    image = load_image(image_png)
+    focused = next((window for window in windows or [] if window.focused and window.bounds), None)
+    if focused and focused.bounds is not None:
+        clipped = focused.bounds.clamp(image.width, image.height)
+        if clipped.w > 0 and clipped.h > 0:
+            image = image.crop(
+                (clipped.x, clipped.y, clipped.x + clipped.w, clipped.y + clipped.h)
+            )
+    longest = max(image.size)
+    if longest > max_edge_px:
+        scale = max_edge_px / longest
+        image = image.resize(
+            (max(1, int(image.width * scale)), max(1, int(image.height * scale)))
+        )
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG", quality=jpeg_quality)
+    return buffer.getvalue()
+
+
 def dump_png(image: Image.Image) -> bytes:
     """Encode an image as PNG bytes."""
 

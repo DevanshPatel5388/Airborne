@@ -34,7 +34,7 @@ per_task_usd = 0.50
 currency = "USD"
 
 [capture]
-max_edge_px = 1024
+max_edge_px = 768
 jpeg_quality = 70
 max_fps = 2
 send_changed_frames_only = true

@@ -14,6 +14,11 @@ def parse_instant(text: str) -> list[str] | None:
     if not request:
         return None
     lowered = request.lower()
+    compound = re.match(r"open (.+?) and type (.+)$", request, re.I)
+    if compound:
+        app = compound.group(1).strip().strip('"')
+        typed = compound.group(2).strip().strip('"')
+        return [f'open "{app}"', f'type "{typed}"']
     if lowered.startswith("scroll down"):
         return [_scroll(_amount(lowered, default=3))]
     if lowered.startswith("scroll up"):
@@ -39,6 +44,9 @@ def parse_instant(text: str) -> list[str] | None:
     if lowered.startswith("press "):
         keys = request[6:].strip().replace(" ", "")
         return [f"press {keys}"]
+    expanded = _expanded(request, lowered)
+    if expanded is not None:
+        return expanded
     if lowered.startswith("open "):
         target = request[5:].strip().strip('"')
         return [f'open "{target}"']
@@ -51,6 +59,42 @@ def parse_instant(text: str) -> list[str] | None:
         return [f"wait {millis}"]
     if lowered in {"stop", "cancel"}:
         return ['say "Stopped"']
+    return None
+
+
+def _expanded(request: str, lowered: str) -> list[str] | None:
+    shortcuts = {
+        "new tab": ['press ctrl+t'],
+        "close tab": ["press ctrl+w"],
+        "copy": ["press ctrl+c"],
+        "paste": ["press ctrl+v"],
+        "undo": ["press ctrl+z"],
+        "maximize": ["press win+up"],
+        "minimize": ["press win+down"],
+        "snap left": ["press win+left"],
+        "snap right": ["press win+right"],
+        "volume up": ["press volumeup"],
+        "volume down": ["press volumedown"],
+        "mute": ["press volumemute"],
+        "screenshot": ['shot "screen.jpg"'],
+        "screenshot to file": ['shot "screen.jpg"'],
+        "read selected text": ["speak selection"],
+        "read selected text aloud": ["speak selection"],
+    }
+    if lowered in shortcuts:
+        return shortcuts[lowered]
+    if lowered.startswith("close "):
+        return [f'close "{request[6:].strip().strip(chr(34))}"']
+    if lowered.startswith("switch to ") or lowered.startswith("switch "):
+        target = request.split(" ", 2)[-1] if lowered.startswith("switch to ") else request[7:]
+        return [f'switch "{target.strip().strip(chr(34))}"']
+    if lowered.startswith("go to "):
+        return [f'open "{request[6:].strip().strip(chr(34))}"']
+    if lowered.startswith("search for "):
+        query = request[11:].strip().strip('"')
+        return ["press ctrl+l", f'type "{query}"', "press enter"]
+    if lowered.startswith("find "):
+        return [f'find "{request[5:].strip().strip(chr(34))}"']
     return None
 
 

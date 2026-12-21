@@ -50,6 +50,9 @@ def blank_secure_values(nodes: list[AccessibleNode]) -> list[AccessibleNode]:
                     value="",
                     bounds=node.bounds,
                     is_password=True,
+                    enabled=node.enabled,
+                    focused=node.focused,
+                    element_id=node.element_id,
                 )
             )
         else:
@@ -58,10 +61,28 @@ def blank_secure_values(nodes: list[AccessibleNode]) -> list[AccessibleNode]:
 
 
 def accessibility_dump(nodes: list[AccessibleNode]) -> str:
-    """Serialize nodes to text, omitting secure-field values."""
+    """Serialize nodes to a compact element list, omitting secure-field values."""
 
     lines: list[str] = []
-    for node in blank_secure_values(nodes):
+    for index, node in enumerate(blank_secure_values(nodes), start=1):
+        element_id = node.element_id or index
+        bounds = ""
+        if node.bounds is not None:
+            bounds = f"{node.bounds.x},{node.bounds.y},{node.bounds.w},{node.bounds.h}"
         value = "" if node.is_password else node.value
-        lines.append(f"{node.role}\t{node.name}\t{value}".rstrip())
+        lines.append(
+            " ".join(
+                part
+                for part in (
+                    f"element:{element_id}",
+                    f"role={node.role}",
+                    f"name={node.name}",
+                    f"bounds={bounds}" if bounds else "",
+                    f"enabled={str(node.enabled).lower()}",
+                    f"focused={str(node.focused).lower()}",
+                    f"value={value}" if value else "",
+                )
+                if part
+            )
+        )
     return "\n".join(lines)
