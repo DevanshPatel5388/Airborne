@@ -165,22 +165,30 @@ def _uia(windows: bool) -> StepResult:
     if not windows:
         return StepResult("uia", False, "UI Automation needs Windows, Notepad, and a browser")
     try:
-        from airborne_shell.a11y import snapshot
+        from airborne_shell.a11y import snapshot, snapshot_named
         from airborne_shell.desktop import snapshot as desktop_snapshot
     except Exception as exc:
         return StepResult("uia", False, str(exc))
+    names = ("notepad", "chrome", "edge", "firefox", "msedge")
+    title, nodes = snapshot_named(names)
+    if nodes:
+        label = title or "Notepad or browser"
+        return StepResult("uia", True, f"read {len(nodes)} nodes from {label}")
+    print("Click into Notepad or your browser now; checking in 5 seconds")
+    for left in range(5, 0, -1):
+        print(left)
+        time.sleep(1)
     desktop = desktop_snapshot()
     nodes = snapshot()
     app = (desktop.window.app_name or desktop.window.title or "").lower()
-    readable = bool(nodes)
-    known = any(token in app for token in ("notepad", "chrome", "msedge", "edge", "firefox"))
-    if readable and known:
-        return StepResult("uia", True, f"read {len(nodes)} nodes from {app or 'focused window'}")
-    if readable:
+    known = any(token in app for token in names)
+    if nodes and known:
+        return StepResult("uia", True, f"read {len(nodes)} nodes from {app}")
+    if nodes:
         return StepResult(
             "uia",
             False,
-            "tree is readable, but focus Notepad or the browser and run again",
+            "tree is readable, but Notepad or the browser was not focused",
         )
     return StepResult("uia", False, "UI Automation tree was empty")
 

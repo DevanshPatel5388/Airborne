@@ -53,6 +53,7 @@ class AirborneConfig:
     openrouter_decision_vision: bool = False
     cloudflare_planner_vision: bool = True
     cloudflare_decision_vision: bool = False
+    private_hotkey: str = "ctrl+alt+m"
 
 
 def load_config(path: Path | None = None) -> AirborneConfig:
@@ -120,6 +121,7 @@ def load_config(path: Path | None = None) -> AirborneConfig:
         max_fps=float(capture.get("max_fps", 2)),
         push_to_talk=str(hotkeys.get("push_to_talk", "ctrl+space")),
         pause_hotkey=str(hotkeys.get("pause", "ctrl+alt+p")),
+        private_hotkey=str(hotkeys.get("private_mode", "ctrl+alt+m")),
         default_mode=str(mode.get("default", "dry-run")),
         companion_name=str(theme.get("companion_name", "Keshav")),
         redact_contact_info=bool(privacy.get("redact_contact_info", True)),

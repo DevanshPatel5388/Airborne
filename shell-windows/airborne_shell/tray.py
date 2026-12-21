@@ -182,7 +182,8 @@ def run_tray(runtime: ShellRuntime) -> int:
     if listener is None:
         tray.showMessage(
             "Airborne",
-            "Hotkey registration failed. The key may be taken by another app.",
+            "Hotkeys failed: pause, push-to-talk, Private mode, Esc-twice. "
+            "Tray Pause still works.",
         )
 
     from airborne_shell.companion import CompanionMotion

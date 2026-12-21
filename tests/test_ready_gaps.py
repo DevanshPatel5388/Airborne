@@ -39,4 +39,15 @@ def test_session_token_file_is_owner_only(tmp_path: Path) -> None:
     path = tmp_path / "session.token"
     _write_secret(path, "abc")
     assert path.read_text(encoding="utf-8") == "abc"
-    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    import sys
+
+    if sys.platform == "win32":
+        import os
+        import subprocess
+
+        user = os.environ.get("USERNAME") or ""
+        listing = subprocess.check_output(["icacls", str(path)], text=True)
+        assert user.lower() in listing.lower()
+        assert "(I)" not in listing
+    else:
+        assert oct(path.stat().st_mode & 0o777) == "0o600"

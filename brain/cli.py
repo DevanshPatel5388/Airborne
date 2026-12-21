@@ -154,7 +154,25 @@ def main(argv: list[str] | None = None) -> int:
 
 def _write_secret(path: Path, value: str) -> None:
     path.write_text(value, encoding="utf-8")
+    if sys.platform == "win32":
+        _restrict_windows_acl(path)
+        return
     path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+
+
+def _restrict_windows_acl(path: Path) -> None:
+    """Grant the current user full control and drop inherited ACLs."""
+
+    import getpass
+    import subprocess
+
+    user = os.environ.get("USERNAME") or getpass.getuser()
+    subprocess.run(
+        ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
 
 
 def _doctor(*, live: bool = False, perf: bool = False) -> int:
@@ -364,6 +382,14 @@ def _ram_mb() -> float:
     import os
     import sys
 
+    try:
+        import psutil
+
+        rss = float(psutil.Process(os.getpid()).memory_info().rss)
+        if rss > 0:
+            return rss / (1024.0 * 1024.0)
+    except Exception:
+        pass
     if sys.platform == "win32":
         return _windows_ram_mb()
     status = f"/proc/{os.getpid()}/status"
@@ -398,8 +424,17 @@ def _windows_ram_mb() -> float:
 
     counters = Counters()
     counters.cb = ctypes.sizeof(Counters)
-    handle = ctypes.windll.kernel32.GetCurrentProcess()
-    ok = ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    psapi.GetProcessMemoryInfo.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(Counters),
+        wintypes.DWORD,
+    ]
+    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+    handle = kernel32.GetCurrentProcess()
+    ok = psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
     if not ok:
         return 0.0
     return counters.WorkingSetSize / (1024.0 * 1024.0)

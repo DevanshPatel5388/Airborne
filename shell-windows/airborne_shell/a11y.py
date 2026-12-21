@@ -19,11 +19,45 @@ def snapshot(limit: int = 80) -> list[AccessibleNode]:
         return []
 
 
+def snapshot_named(names: tuple[str, ...], limit: int = 80) -> tuple[str, list[AccessibleNode]]:
+    """Read a Notepad or browser tree by process name, without requiring focus."""
+
+    if sys.platform != "win32":
+        return "", []
+    try:
+        from pywinauto import Desktop
+
+        desktop = Desktop(backend="uia")
+        for window in desktop.windows():
+            title = str(window.window_text() or "")
+            process = _process_label(window)
+            label = f"{title} {process}".lower()
+            if any(name in label for name in names):
+                return title or process, _nodes_from_window(window, limit)
+    except Exception:
+        return "", []
+    return "", []
+
+
+def _process_label(window: object) -> str:
+    try:
+        from airborne_shell.desktop import _process_name
+
+        pid = int(getattr(window.element_info, "process_id", 0) or 0)
+        return _process_name(pid)
+    except Exception:
+        return ""
+
+
 def _uia_snapshot(limit: int) -> list[AccessibleNode]:
     from pywinauto import Desktop
 
     desktop = Desktop(backend="uia")
     window = desktop.window(active_only=True)
+    return _nodes_from_window(window, limit)
+
+
+def _nodes_from_window(window: object, limit: int) -> list[AccessibleNode]:
     nodes: list[AccessibleNode] = []
     for element in window.descendants():
         if len(nodes) >= limit:
