@@ -33,6 +33,8 @@ class BrainHost:
 
         if self.server is None or self.server._thread is None:
             return False
+        if self.server._stop.is_set():
+            return False
         return self.server._thread.is_alive()
 
     def restart_if_dead(self) -> bool:

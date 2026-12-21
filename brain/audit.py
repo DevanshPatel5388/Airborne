@@ -29,6 +29,9 @@ class AuditLog:
         }
         line = json.dumps(entry, ensure_ascii=True)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        from brain.log_rotate import rotate_if_needed
+
+        rotate_if_needed(self.path)
         with self.path.open("a", encoding="utf-8") as handle:
             handle.write(line + "\n")
         self.bytes_sent += len(clean.encode("utf-8")) + image_bytes

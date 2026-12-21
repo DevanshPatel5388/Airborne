@@ -47,6 +47,7 @@ $selected = Find-SupportedPython
 if (-not $selected) {
     throw "Python 3.11, 3.12, or 3.13 is required. Python 3.14 is not supported. Install Python 3.12, then re-run this script."
 }
+Write-Host "Using Python $($selected.Version)"
 
 if (Test-Path ".venv\Scripts\python.exe") {
     $venvVersion = Get-PythonVersion ".\.venv\Scripts\python.exe"

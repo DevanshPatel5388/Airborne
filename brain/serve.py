@@ -47,7 +47,9 @@ class BrainServer:
         try:
             self._sock.close()
         except OSError:
-            return
+            pass
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
 
     def _unused(self, _ws: LocalWebSocket) -> None:
         return

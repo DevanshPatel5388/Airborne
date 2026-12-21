@@ -25,6 +25,11 @@ def run_loop(runtime: ShellRuntime, *, once: bool = False) -> None:
     voice = VoiceSession()
     try:
         while True:
+            host = getattr(runtime, "brain_host", None)
+            if host is not None and host.restart_if_dead():
+                if link is not None:
+                    link.close()
+                link = _connect()
             runtime.sync_pause()
             if runtime.pause.paused:
                 runtime.state = "paused"

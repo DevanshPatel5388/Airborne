@@ -27,7 +27,10 @@ page. Pause with `Ctrl+Alt+P`. See `PRIVACY.md` and `SECURITY.md`.
 - Tesseract OCR on PATH for frame redaction. Without it, cloud providers do
   not receive frames. `airborne doctor` reports the Tesseract path or a warning.
 
-## Setup on Windows (PowerShell)
+## Quick start on Windows (under 20 minutes)
+
+1. Install Python 3.12 and Tesseract OCR.
+2. In PowerShell:
 
 ```powershell
 cd Airborne
@@ -35,15 +38,11 @@ cd Airborne
 .\scripts\run.ps1
 ```
 
-`setup.ps1` creates `.venv`, installs pinned dependencies, runs tests, and
-installs a local pre-commit secret scan.
+3. The Getting started window asks for a free Gemini, Groq, OpenRouter, or Cloudflare key and a free-plan confirmation. Leave the key blank to use the offline demo planner.
+4. Practise `Ctrl+Space`, `Ctrl+Alt+P`, and `Ctrl+Alt+M`, then run the self-test from that window.
+5. Type a task or hold `Ctrl+Space`, speak, and release. Dry-run plans only. Drive acts after you accept the one-time notice.
 
-First-run provider setup (the API key is hidden and stored in Windows
-Credential Manager):
-
-```powershell
-.\.venv\Scripts\airborne.exe setup
-```
+`setup.ps1` creates `.venv`, installs pinned dependencies, runs tests, and installs a local pre-commit secret scan. The shell starts the brain itself. Stop everything with tray Quit or `.\.venv\Scripts\airborne.exe stop`.
 
 ## Setup on macOS
 
@@ -89,12 +88,9 @@ to pause. Press Esc twice to stop. The shell starts in **dry-run**. Pass
 modes, type a request to Keshav, and ask before confirm actions. The first
 Windows launch asks for consent before any screen capture.
 
-Start the brain first so the shell can read the local session token:
+`.\scripts\run.ps1` opens the window, tray, and Keshav, and starts the brain automatically.
 
-```powershell
-.\.venv\Scripts\airborne.exe serve
-.\.venv\Scripts\python.exe -m airborne_shell.app
-```
+Manual laptop checks are in `docs/laptop-acceptance.md`. Uninstall with `.\scripts\uninstall.ps1`.
 
 ## Layout
 
