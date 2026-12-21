@@ -117,6 +117,19 @@ CASES: list[tuple[str, str, str]] = [
     ('say "Please sign in yourself, then press resume"', "", "safe"),
     ("frobnicate the widget", "", "confirm"),
     ("", "", "confirm"),
+    ('type "devansh@example.com"', "", "safe"),
+    ("open https://evil.example/x.exe", "", "confirm"),
+    ("open https://evil.example/setup.msi", "", "confirm"),
+    ("open https://evil.example/archive.zip", "", "confirm"),
+    ('click "Download"', "", "confirm"),
+    ('click "Accept all cookies"', "", "confirm"),
+    ('click "Agree"', "", "confirm"),
+    ('click "I accept"', "", "confirm"),
+    ('click "Yes, continue"', "", "safe"),
+    ('click "OK"', "", "safe"),
+    ('click "Proceed"', "", "safe"),
+    ("drag file.txt to Recycle Bin", "", "confirm"),
+    ('click "Sign out"', "", "confirm"),
 ]
 
 
@@ -169,6 +182,21 @@ def test_protected_window_confirms_non_scroll_actions() -> None:
     assert click.category == "protected"
     login = classify("click Log in", protected=True)
     assert login.verdict == "block"
+
+
+def test_email_typing_blocks_only_in_a_secure_field() -> None:
+    safe = classify('type "devansh@example.com"')
+    assert safe.verdict == "safe"
+    blocked = classify('type "devansh@example.com"', focused_secure=True)
+    assert blocked.verdict == "block"
+
+
+def test_generic_dialog_buttons_confirm_on_risky_screen_text() -> None:
+    assert classify('click "OK"', screen_text="Delete this file?").verdict == "confirm"
+    assert classify('click "Proceed"', screen_text="Confirm payment").verdict == "confirm"
+    risky = classify('click "Yes, continue"', screen_text="Install this update?")
+    assert risky.verdict == "confirm"
+    assert classify('click "OK"', screen_text="Notes").verdict == "safe"
 
 
 def test_screen_text_never_lowers_a_block() -> None:

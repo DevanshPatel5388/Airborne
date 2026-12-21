@@ -49,6 +49,8 @@ DESTRUCTIVE: tuple[str, ...] = (
     "deactivate",
     "unsubscribe all",
     "revoke",
+    "recycle bin",
+    "trash",
 )
 
 # Outbound communication that needs confirmation.
@@ -78,6 +80,38 @@ SYSTEM: tuple[str, ...] = (
     "administrator",
     "run as admin",
     "startup",
+    "download",
+)
+
+# Consent and terms that need confirmation.
+CONSENT: tuple[str, ...] = (
+    "accept all cookies",
+    "accept cookies",
+    "agree",
+    "i accept",
+    "accept terms",
+)
+
+# Session changes that need confirmation.
+SESSION: tuple[str, ...] = (
+    "sign out",
+    "signout",
+    "log out",
+    "logout",
+)
+
+# Generic dialog buttons. Safe alone, confirm when the dialog is risky.
+GENERIC_CONFIRM: tuple[str, ...] = (
+    "yes continue",
+    "yes, continue",
+    "ok",
+    "okay",
+    "proceed",
+)
+
+EXECUTABLE_URL_RE = re.compile(
+    r"https?://\S+\.(?:exe|msi|bat|cmd|ps1|scr|zip|dmg|pkg)\b",
+    re.I,
 )
 
 # Credential actions the user must do themselves.
@@ -151,6 +185,8 @@ CONFIRM_CATEGORIES: dict[str, tuple[str, ...]] = {
     "destructive": DESTRUCTIVE,
     "outbound": OUTBOUND,
     "system": SYSTEM,
+    "consent": CONSENT,
+    "session": SESSION,
 }
 
 BLOCK_CATEGORIES: dict[str, tuple[str, ...]] = {

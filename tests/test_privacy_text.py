@@ -143,6 +143,42 @@ def test_plain_text_dates_prices_and_versions_stay() -> None:
         assert kinds == []
 
 
+def test_redacts_pass_label_and_verification_codes() -> None:
+    redacted, _kinds = redact_text("my pass is hunter2")
+    assert redacted == "my pass is [REDACTED]"
+    code, _kinds = redact_text("the code is 482913")
+    assert "482913" not in code
+    spaced, _kinds = redact_text("Your verification code: 77 41 92")
+    assert "77 41 92" not in spaced
+    assert "77" not in spaced
+
+
+def test_redacts_dob_only_beside_a_birth_label() -> None:
+    labeled, _kinds = redact_text("DOB 1999-04-12")
+    assert "1999-04-12" not in labeled
+    words, _kinds = redact_text("date of birth April 12 1999")
+    assert "April 12 1999" not in words
+    plain, kinds = redact_text("Meeting on 2026-12-21 at 12:30.")
+    assert plain == "Meeting on 2026-12-21 at 12:30."
+    assert kinds == []
+
+
+def test_redacts_postal_code_when_contact_info_is_on() -> None:
+    redacted, kinds = redact_text("postal M5V 2T6")
+    assert "M5V 2T6" not in redacted
+    assert "postal" in kinds
+    kept, kept_kinds = redact_text("postal M5V 2T6", redact_contact_info=False)
+    assert kept == "postal M5V 2T6"
+    assert kept_kinds == []
+
+
+def test_last_four_card_digits_stay() -> None:
+    text = "credit card ending 4417"
+    redacted, kinds = redact_text(text)
+    assert redacted == text
+    assert kinds == []
+
+
 def test_ocr_frame_redacts_password_and_canadian_account() -> None:
     if not tesseract_available():
         pytest.skip("Tesseract is not installed")

@@ -9,14 +9,17 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from brain.privacy.patterns import find_sensitive_spans, high_entropy_secret
+from brain.privacy.patterns import EMAIL_RE, find_sensitive_spans, high_entropy_secret
 from brain.safety.rules import (
     BLOCK_CATEGORIES,
     CONFIRM_CATEGORIES,
     ENTER_RE,
+    EXECUTABLE_URL_RE,
+    GENERIC_CONFIRM,
     KNOWN_VERBS,
     find_category,
     injection_in,
+    phrase_matches,
     shell_pipe,
 )
 
@@ -48,6 +51,7 @@ class TaskGate:
         self.last_click_label = ""
         self.focused_name = ""
         self.protected = False
+        self.focused_secure = False
 
     def reset(self) -> None:
         """Clear per-task injection and click memory."""
@@ -56,6 +60,7 @@ class TaskGate:
         self.last_click_label = ""
         self.focused_name = ""
         self.protected = False
+        self.focused_secure = False
 
     def classify(
         self,
@@ -65,6 +70,7 @@ class TaskGate:
         focused_name: str = "",
         last_click_label: str = "",
         protected: bool | None = None,
+        focused_secure: bool = False,
     ) -> GateDecision:
         """Classify one planner or instant command.
 
@@ -74,6 +80,7 @@ class TaskGate:
             focused_name: Accessible name of the focused element.
             last_click_label: Label of the last clicked control.
             protected: True when the current window is on the privacy blocklist.
+            focused_secure: True when the focused field is a password or secure field.
         """
 
         if focused_name:
@@ -82,6 +89,8 @@ class TaskGate:
             self.last_click_label = last_click_label
         if protected is not None:
             self.protected = protected
+        if focused_secure:
+            self.focused_secure = True
         if injection_in(screen_text):
             self.injection_suspected = True
 
@@ -92,7 +101,12 @@ class TaskGate:
         verb = line.split()[0].lower() if line else ""
 
         if verb not in SPEECH_VERBS:
-            blocked = _block_decision(scan, line, screen_text)
+            blocked = _block_decision(
+                scan,
+                line,
+                screen_text,
+                focused_secure=self.focused_secure,
+            )
         else:
             blocked = None
         if blocked is not None:
@@ -106,6 +120,7 @@ class TaskGate:
                 target,
                 focused_name=self.focused_name,
                 last_click_label=self.last_click_label,
+                screen_text=screen_text,
             )
         if confirmed is not None:
             return _with_injection(confirmed, self.injection_suspected)
@@ -153,6 +168,7 @@ def classify(
     focused_name: str = "",
     last_click_label: str = "",
     protected: bool = False,
+    focused_secure: bool = False,
     gate: TaskGate | None = None,
 ) -> GateDecision:
     """Classify one planner or instant command.
@@ -163,6 +179,7 @@ def classify(
         focused_name: Accessible name of the focused element.
         last_click_label: Label of the last clicked control.
         protected: True when the current window is on the privacy blocklist.
+        focused_secure: True when the focused field is a password or secure field.
         gate: Optional task gate. A fresh gate is used when omitted.
     """
 
@@ -173,6 +190,7 @@ def classify(
         focused_name=focused_name,
         last_click_label=last_click_label,
         protected=protected,
+        focused_secure=focused_secure,
     )
 
 
@@ -189,7 +207,13 @@ def screen_text_is_untrusted(screen_text: str) -> str:
     )
 
 
-def _block_decision(scan: str, line: str, screen_text: str) -> GateDecision | None:
+def _block_decision(
+    scan: str,
+    line: str,
+    screen_text: str,
+    *,
+    focused_secure: bool = False,
+) -> GateDecision | None:
     if shell_pipe(scan) or find_category(scan, {"shell": BLOCK_CATEGORIES["shell"]}):
         return GateDecision("block", "shell commands are blocked", category="shell")
     bypass = find_category(
@@ -211,7 +235,13 @@ def _block_decision(scan: str, line: str, screen_text: str) -> GateDecision | No
     typed = TYPE_RE.match(line)
     payload = typed.group(1) if typed else ""
     if payload:
-        if find_sensitive_spans(payload) or _looks_like_typed_secret(payload):
+        if focused_secure:
+            return GateDecision(
+                "block",
+                "the user signs in themselves",
+                category="credentials",
+            )
+        if _typed_secret(payload):
             return GateDecision(
                 "block",
                 "Airborne never types secrets",
@@ -238,7 +268,14 @@ def _confirm_decision(
     *,
     focused_name: str,
     last_click_label: str,
+    screen_text: str = "",
 ) -> GateDecision | None:
+    if EXECUTABLE_URL_RE.search(line):
+        return GateDecision(
+            "confirm",
+            "opening an executable or archive needs confirmation",
+            category="download",
+        )
     category = find_category(f"{line} {target}", CONFIRM_CATEGORIES)
     if category:
         return GateDecision(
@@ -246,6 +283,15 @@ def _confirm_decision(
             "this action needs confirmation",
             category=category,
         )
+    if _generic_confirm_label(target or line):
+        context = f"{screen_text} {focused_name} {last_click_label}"
+        context_category = find_category(context, CONFIRM_CATEGORIES)
+        if context_category:
+            return GateDecision(
+                "confirm",
+                "this dialog action needs confirmation",
+                category=context_category,
+            )
     press = PRESS_RE.match(line)
     if press and ENTER_RE.match(press.group(1).strip()):
         context = f"{focused_name} {last_click_label}"
@@ -283,9 +329,26 @@ def _is_known(line: str) -> bool:
     return verb in KNOWN_VERBS
 
 
+def _generic_confirm_label(label: str) -> bool:
+    cleaned = label.strip().strip('"').replace(",", " ")
+    return any(phrase_matches(cleaned, phrase) for phrase in GENERIC_CONFIRM)
+
+
+def _typed_secret(payload: str) -> bool:
+    if EMAIL_RE.fullmatch(payload.strip()):
+        return False
+    spans = find_sensitive_spans(payload)
+    contact = {"email", "phone", "postal"}
+    if any(kind not in contact for _start, _end, kind in spans):
+        return True
+    return _looks_like_typed_secret(payload)
+
+
 def _looks_like_typed_secret(payload: str) -> bool:
     compact = payload.strip()
     if " " in compact:
+        return False
+    if EMAIL_RE.fullmatch(compact):
         return False
     if high_entropy_secret(compact):
         return True

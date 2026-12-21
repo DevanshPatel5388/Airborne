@@ -56,6 +56,24 @@ PHONE_RE = re.compile(
     r"(?<!\d)(?:\+\d{1,3}[\s.-]*)?(?:\(?\d{3}\)?[\s.-]*)\d{3}[\s.-]*\d{4}(?!\d)"
     r"|(?<!\d)\+\d{1,3}[\s.-]*\d(?:[\d\s().-]{6,}\d)(?!\d)"
 )
+POSTAL_RE = re.compile(
+    r"\b[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]?\d[ABCEGHJ-NPRSTV-Z]\d\b",
+    re.IGNORECASE,
+)
+CODE_VALUE_RE = re.compile(r"(?<!\d)(?:\d[\s-]?){3,7}\d(?!\d)")
+CODE_LABEL_RE = re.compile(
+    r"\b(?:verification(?:\s+code)?|security\s+code|one[- ]time(?:\s+code)?|"
+    r"otp|2fa|code)\b",
+    re.IGNORECASE,
+)
+DOB_LABEL_RE = re.compile(r"\b(?:dob|date\s+of\s+birth|birth(?:\s+date)?)\b", re.IGNORECASE)
+DOB_VALUE_RE = re.compile(
+    r"\b(?:\d{4}-\d{2}-\d{2}|"
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|"
+    r"dec(?:ember)?)\s+\d{1,2},?\s+\d{4})\b",
+    re.IGNORECASE,
+)
 TOKEN_RE = re.compile(r"\S+")
 SECRET_LABELS = frozenset(
     {
@@ -64,6 +82,7 @@ SECRET_LABELS = frozenset(
         "passwd",
         "pwd",
         "pw",
+        "pass",
         "pin",
         "secret",
         "token",
@@ -223,6 +242,8 @@ def find_sensitive_spans(
         hits.append((match.start(1), match.end(1), "cvv"))
     for match in OTP_RE.finditer(text):
         hits.append((match.start(1), match.end(1), "otp"))
+    hits.extend(_nearby_code_spans(text))
+    hits.extend(_dob_spans(text))
     for match in LABELED_SECRET_RE.finditer(text):
         hits.append((match.start(1), match.end(1), "labeled_secret"))
     for match in TRANSIT_RE.finditer(text):
@@ -236,11 +257,50 @@ def find_sensitive_spans(
             hits.append((match.start(), match.end(), "email"))
         for match in PHONE_RE.finditer(text):
             hits.append((match.start(), match.end(), "phone"))
+        for match in POSTAL_RE.finditer(text):
+            hits.append((match.start(), match.end(), "postal"))
     for match in HIGH_ENTROPY_RE.finditer(text):
         if high_entropy_secret(match.group(0)):
             hits.append((match.start(), match.end(), "high_entropy"))
 
     return _dedupe(hits)
+
+
+def _nearby_code_spans(text: str) -> list[tuple[int, int, str]]:
+    """Redact 4 to 8 digit codes that sit near a verification label."""
+
+    hits: list[tuple[int, int, str]] = []
+    labels = list(CODE_LABEL_RE.finditer(text))
+    if not labels:
+        return hits
+    for match in CODE_VALUE_RE.finditer(text):
+        digits = re.sub(r"\D", "", match.group(0))
+        if not 4 <= len(digits) <= 8:
+            continue
+        near = any(
+            abs(match.start() - label.end()) <= 24 or abs(label.start() - match.end()) <= 24
+            for label in labels
+        )
+        if near:
+            hits.append((match.start(), match.end(), "otp"))
+    return hits
+
+
+def _dob_spans(text: str) -> list[tuple[int, int, str]]:
+    """Redact a date only when a birth label is nearby."""
+
+    hits: list[tuple[int, int, str]] = []
+    labels = list(DOB_LABEL_RE.finditer(text))
+    if not labels:
+        return hits
+    for match in DOB_VALUE_RE.finditer(text):
+        near = any(
+            0 <= match.start() - label.end() <= 24 or 0 <= label.start() - match.end() <= 16
+            for label in labels
+        )
+        if near:
+            hits.append((match.start(), match.end(), "dob"))
+    return hits
 
 
 def _contact_info_enabled(override: bool | None) -> bool:
