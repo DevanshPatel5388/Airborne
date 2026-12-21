@@ -52,6 +52,8 @@ class EgressGuard:
             hosts.add(normalize_host(provider_host))
         self.provider_hosts = frozenset(hosts)
         self.provider_host = next(iter(self.provider_hosts), None)
+        self._timeout = timeout
+        self._transport = transport
         self._client = httpx.Client(
             timeout=timeout,
             follow_redirects=False,
@@ -63,6 +65,16 @@ class EgressGuard:
         """Close the underlying HTTP client."""
 
         self._client.close()
+
+    def reopen(self) -> None:
+        """Open a fresh client after pause cancelled an in-flight request."""
+
+        self._client = httpx.Client(
+            timeout=self._timeout,
+            follow_redirects=False,
+            trust_env=False,
+            transport=self._transport,
+        )
 
     def __enter__(self) -> EgressGuard:
         return self

@@ -63,6 +63,7 @@ class ShellRuntime:
         paused = self.pause.toggle()
         if paused:
             self.shared_pause.pause()
+            self._cancel_requests()
         else:
             self.shared_pause.resume()
         self.state = "paused" if paused else "idle"
@@ -172,3 +173,16 @@ class ShellRuntime:
 
     def hover(self) -> str:
         return describe(self.state)
+
+    def _cancel_requests(self) -> None:
+        host = getattr(self, "brain_host", None)
+        server = getattr(host, "server", None)
+        provider = getattr(getattr(server, "session", None), "provider", None)
+        guard = getattr(provider, "guard", None)
+        if guard is None:
+            return
+        try:
+            guard.close()
+            guard.reopen()
+        except Exception:
+            return

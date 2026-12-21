@@ -55,5 +55,19 @@ def test_window_builds_offscreen() -> None:
     window.refresh()
     assert window.pill.text() == "Idle"
     assert window.windowTitle() == "Airborne"
+    from PySide6.QtWidgets import QLabel
+
+    from airborne_shell.runtime import ShellRuntime
+
+    live = ShellRuntime()
+    live.last_window_title = "Online Banking"
+    bank = build_window(ShellController(live))
+    bank.show()
+    bank.refresh()
+    banner = bank.findChild(QLabel, "protectedBanner")
+    assert banner is not None
+    assert banner.isVisible()
+    assert "Protected:" in banner.text()
+    bank.close()
     window.close()
     del app

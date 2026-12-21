@@ -28,6 +28,13 @@ class ShellController:
         link = _connect()
         try:
             self.last_run = run_planned_task(self.runtime, text, link)
+        except Exception as exc:
+            detail = str(exc).lower()
+            if "401" in detail or "403" in detail or "api key" in detail:
+                self._fail("invalid_key")
+            else:
+                self._fail("offline")
+            self.last_run = TaskRun(stop_reason="error", transcript=text)
         finally:
             if link is not None:
                 link.close()

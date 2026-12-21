@@ -46,6 +46,9 @@ def run_tray(runtime: ShellRuntime) -> int:
         from airborne_shell.settings_ui import open_wizard
 
         open_wizard(window)
+        host = getattr(runtime, "brain_host", None)
+        if host is not None:
+            host.reload()
 
     tray = QSystemTrayIcon()
     tray.setToolTip("Airborne · Keshav")
@@ -123,11 +126,22 @@ def run_tray(runtime: ShellRuntime) -> int:
         on_private=runtime.toggle_private_mode,
     )
     if listener is None:
-        tray.showMessage(
-            "Airborne",
-            "Hotkeys failed: pause, push-to-talk, Private mode, Esc-twice. "
-            "The window buttons still work.",
-        )
+        from brain.friendly import friendly_error
+
+        message, fix = friendly_error("hotkey")
+        controller.last_error = message
+        controller.last_fix = fix
+        tray.showMessage("Airborne", f"{message} {fix}")
+        window.refresh()
+    from brain.privacy.ocr import tesseract_available
+
+    if runtime.live and not tesseract_available():
+        from brain.friendly import friendly_error
+
+        message, fix = friendly_error("tesseract")
+        controller.last_error = message
+        controller.last_fix = fix
+        window.refresh()
 
     from airborne_shell.companion import CompanionMotion
 

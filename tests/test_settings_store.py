@@ -20,3 +20,13 @@ def test_settings_round_trip(tmp_path, monkeypatch) -> None:
     assert "privacy.blocklist_file" in values
     assert "free.limits.gemini" in values
     assert "capture.crop_active_window" in values
+
+
+def test_saved_free_key_enables_the_router(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AIRBORNE_DATA_DIR", str(tmp_path))
+    from brain.settings_store import enable_free_providers
+
+    enable_free_providers(["gemini"])
+    loaded = load_config(user_config_path())
+    assert "gemini" in loaded.free_providers
+    assert loaded.provider.name == "router"

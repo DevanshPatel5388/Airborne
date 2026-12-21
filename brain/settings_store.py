@@ -35,6 +35,20 @@ def read_user_values() -> dict[str, str]:
     return values
 
 
+def enable_free_providers(names: list[str]) -> Path:
+    """Turn on the free providers whose keys were just stored."""
+
+    values = read_user_values()
+    current = [item.strip() for item in values.get("free.enabled", "").split(",") if item.strip()]
+    for name in names:
+        if name not in current:
+            current.append(name)
+    values["free.enabled"] = ", ".join(current)
+    if current:
+        values["provider.name"] = "router"
+    return save_user_values(values)
+
+
 def save_user_values(values: dict[str, str]) -> Path:
     """Validate and write settings to the user config.toml."""
 
@@ -46,8 +60,11 @@ def save_user_values(values: dict[str, str]) -> Path:
             raise ValueError(f"unknown setting {key}")
         section, name = key.rsplit(".", 1)
         rendered = value
-        if key == "free.enabled" and not value.strip():
-            rendered = "[]"
+        if key == "free.enabled":
+            names = [item.strip() for item in value.split(",") if item.strip()]
+            rendered = "[" + ", ".join(f'"{item}"' for item in names) + "]"
+            text = _replace_key(text, section, name, rendered)
+            continue
         text = _replace_key(text, section, name, rendered)
     path.write_text(text, encoding="utf-8")
     load_config(path)

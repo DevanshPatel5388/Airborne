@@ -11,6 +11,12 @@ def main() -> int:
     """Start the Windows shell. Default mode is dry-run."""
 
     mode = "dry-run"
+    try:
+        from brain.runtime import load_runtime_config
+
+        mode = load_runtime_config().default_mode or "dry-run"
+    except Exception:
+        mode = "dry-run"
     if "--drive" in sys.argv:
         mode = "drive"
     if "--check" in sys.argv:

@@ -37,6 +37,12 @@ class BrainHost:
             return False
         return self.server._thread.is_alive()
 
+    def reload(self) -> None:
+        """Restart the brain so newly saved free keys take effect."""
+
+        self.stop()
+        self.start()
+
     def restart_if_dead(self) -> bool:
         """Restart a dead brain, at most three times a minute."""
 

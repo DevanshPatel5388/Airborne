@@ -6,6 +6,19 @@ from brain.billing import WARNINGS, confirm_free
 from brain.settings_store import read_user_values, save_user_values
 
 
+def _practice(button, chord: str) -> None:
+    """Wait briefly for the named chord, then report whether it arrived."""
+
+    button.setText(f"Press {chord} now")
+    try:
+        from airborne_shell.hotkeys import probe_hotkeys
+
+        seen = probe_hotkeys(2.0)
+        button.setText(f"{chord} ready" if seen.get("registered") else f"Try {chord} again")
+    except Exception:
+        button.setText(f"Use the window if {chord} is unavailable")
+
+
 def open_settings(parent=None) -> None:
     """Show every editable setting and save to the user config."""
 
@@ -14,19 +27,26 @@ def open_settings(parent=None) -> None:
         QDialogButtonBox,
         QFormLayout,
         QLineEdit,
+        QScrollArea,
         QVBoxLayout,
+        QWidget,
     )
 
     dialog = QDialog(parent)
     dialog.setWindowTitle("Airborne settings")
+    dialog.resize(520, 640)
     layout = QVBoxLayout(dialog)
-    form = QFormLayout()
+    scroll = QScrollArea(dialog)
+    scroll.setWidgetResizable(True)
+    inner = QWidget(scroll)
+    form = QFormLayout(inner)
     fields = {}
     for key, value in read_user_values().items():
         edit = QLineEdit(value)
         fields[key] = edit
         form.addRow(key, edit)
-    layout.addLayout(form)
+    scroll.setWidget(inner)
+    layout.addWidget(scroll)
     buttons = QDialogButtonBox(
         QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
     )
@@ -68,9 +88,7 @@ def open_wizard(parent=None) -> None:
     for chord in ("Ctrl+Space", "Ctrl+Alt+P", "Ctrl+Alt+M"):
         practice = QPushButton(f"Practice {chord}")
         practice.clicked.connect(
-            lambda _checked=False, name=chord, button=practice: button.setText(
-                f"Press {name} now"
-            )
+            lambda _checked=False, name=chord, button=practice: _practice(button, name)
         )
         layout.addWidget(practice)
     layout.addWidget(
@@ -92,13 +110,18 @@ def open_wizard(parent=None) -> None:
 
     def finish() -> None:
         from brain.keystore import default_keystore
+        from brain.settings_store import enable_free_providers
 
         store = default_keystore()
+        enabled = []
         for provider, field in key_fields.items():
             secret = field.text().strip()
             if secret and confirms[provider].isChecked():
                 store.set_named(provider, secret)
                 confirm_free(provider)
+                enabled.append(provider)
+        if enabled:
+            enable_free_providers(enabled)
         dialog.accept()
 
     save.clicked.connect(finish)
