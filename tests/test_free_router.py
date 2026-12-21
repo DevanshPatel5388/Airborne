@@ -92,7 +92,7 @@ def test_non_free_openrouter_model_is_rejected(tmp_path: Path) -> None:
     text = Path("config.toml").read_text(encoding="utf-8")
     config.write_text(
         text.replace(
-            'openrouter_planner = "meta-llama/llama-3.2-3b-instruct:free"',
+            'openrouter_planner = "nvidia/nemotron-3.5-super-vl:free"',
             'openrouter_planner = "openai/gpt-4o"',
         ),
         encoding="utf-8",

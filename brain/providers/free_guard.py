@@ -24,8 +24,11 @@ FREE_MODELS: dict[str, frozenset[str]] = {
     ),
     "openrouter": frozenset(
         {
+            "nvidia/nemotron-3.5-super-vl:free",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "google/gemma-4-31b-it:free",
+            "google/gemma-4-26b-a4b-it:free",
             "meta-llama/llama-3.2-3b-instruct:free",
-            "google/gemini-2.0-flash-exp:free",
             "qwen/qwen3-8b:free",
         }
     ),
@@ -38,6 +41,62 @@ FREE_MODELS: dict[str, frozenset[str]] = {
         }
     ),
 }
+
+VISION_MODELS: dict[str, frozenset[str]] = {
+    "gemini": frozenset(
+        {
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3.6-flash",
+            "gemini-3.8-flash",
+        }
+    ),
+    "groq": frozenset(),
+    "openrouter": frozenset(
+        {
+            "nvidia/nemotron-3.5-super-vl:free",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "google/gemma-4-31b-it:free",
+            "google/gemma-4-26b-a4b-it:free",
+        }
+    ),
+    "cloudflare": frozenset(
+        {
+            "@cf/meta/llama-3.2-11b-vision-instruct",
+            "@cf/meta/llama-4-scout-17b-16e-instruct",
+        }
+    ),
+}
+
+PLANNER_RANK: dict[str, tuple[str, ...]] = {
+    "openrouter": (
+        "nvidia/nemotron-3.5-super-vl:free",
+        "google/gemma-4-31b-it:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "google/gemma-4-26b-a4b-it:free",
+    ),
+    "gemini": (
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+    ),
+    "cloudflare": (
+        "@cf/meta/llama-4-scout-17b-16e-instruct",
+        "@cf/meta/llama-3.2-11b-vision-instruct",
+    ),
+}
+
+
+def model_has_vision(provider: str, model: str, *, flagged: bool | None = None) -> bool:
+    """Return True when this model may receive screenshots."""
+
+    if flagged is not None:
+        return flagged
+    return model.strip() in VISION_MODELS.get(provider, frozenset())
+
 
 BILLING_MARKERS = (
     "billing",

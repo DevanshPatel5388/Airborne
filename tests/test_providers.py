@@ -68,6 +68,7 @@ def test_wizard_stores_key_in_memory_not_config(
         api_key=hidden,
         keystore=store,
         interactive=False,
+        confirm_free_plan=True,
     )
     text = path.read_text(encoding="utf-8")
     assert hidden not in text

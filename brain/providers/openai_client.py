@@ -41,6 +41,11 @@ class OpenAICompatibleProvider:
         images: list[bytes] | None = None,
         stream: bool = False,
     ) -> ChatResult | Iterator[str]:
+        if images:
+            from brain.providers.free_guard import model_has_vision
+
+            if not model_has_vision(self.name, self.model):
+                raise RuntimeError(f"{self.name} model {self.model} is text-only; images refused")
         body = self._body(messages, images or [], stream)
         url = f"{self.base_url}/chat/completions"
         headers = {

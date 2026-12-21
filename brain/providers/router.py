@@ -12,6 +12,7 @@ from brain.providers.free_guard import (
     BillingDenied,
     assert_free_model,
     billing_error,
+    model_has_vision,
     quota_error,
 )
 from brain.providers.http import collect_stream
@@ -38,6 +39,7 @@ class FreeRouter:
         quota: QuotaBook | None = None,
         extra_models: dict[str, frozenset[str]] | None = None,
         clients: dict[str, Provider] | None = None,
+        vision: dict[str, bool] | None = None,
     ) -> None:
         self.guard = guard
         self.keys = keys
@@ -51,6 +53,7 @@ class FreeRouter:
         self.notices: list[str] = []
         self.quota_exhausted = False
         self.paused = False
+        self.vision = vision or {}
 
     def chat(
         self,
@@ -99,6 +102,9 @@ class FreeRouter:
             if not self.quota.available(name):
                 continue
             model = models.get(name, "")
+            if images and not self._vision_ok(name, model):
+                self.notices.append(f"{name} model {model} is text-only; images were refused")
+                continue
             try:
                 assert_free_model(name, model, extra=self.extra_models.get(name))
                 client = self._client(name, model)
@@ -147,6 +153,11 @@ class FreeRouter:
             )
         self.clients[name] = client
         return client
+
+    def _vision_ok(self, name: str, model: str) -> bool:
+        if name in self.vision:
+            return bool(self.vision[name])
+        return model_has_vision(name, model)
 
     def _disable(self, name: str, reason: str) -> None:
         self.disabled[name] = reason

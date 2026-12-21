@@ -40,13 +40,19 @@ class AirborneConfig:
     free_providers: tuple[str, ...] = ()
     gemini_model: str = "gemini-2.5-flash"
     groq_model: str = "openai/gpt-oss-20b"
-    openrouter_planner: str = "meta-llama/llama-3.2-3b-instruct:free"
+    openrouter_planner: str = "nvidia/nemotron-3.5-super-vl:free"
     openrouter_decision: str = "meta-llama/llama-3.2-3b-instruct:free"
     cloudflare_planner: str = "@cf/meta/llama-4-scout-17b-16e-instruct"
     cloudflare_decision: str = "@cf/openai/gpt-oss-20b"
     cloudflare_account_id: str = ""
     quota_limits: dict[str, tuple[int, int]] | None = None
     cloud_speech: bool = False
+    gemini_vision: bool = True
+    groq_vision: bool = False
+    openrouter_planner_vision: bool = True
+    openrouter_decision_vision: bool = False
+    cloudflare_planner_vision: bool = True
+    cloudflare_decision_vision: bool = False
 
 
 def load_config(path: Path | None = None) -> AirborneConfig:
@@ -86,7 +92,7 @@ def load_config(path: Path | None = None) -> AirborneConfig:
         if item not in FREE_PROVIDERS:
             raise ValueError(f"Unknown free provider {item!r}")
     openrouter_planner = str(
-        free.get("openrouter_planner", "meta-llama/llama-3.2-3b-instruct:free")
+        free.get("openrouter_planner", "nvidia/nemotron-3.5-super-vl:free")
     ).strip()
     openrouter_decision = str(
         free.get("openrouter_decision", "meta-llama/llama-3.2-3b-instruct:free")
@@ -129,4 +135,10 @@ def load_config(path: Path | None = None) -> AirborneConfig:
         cloudflare_account_id=str(free.get("cloudflare_account_id", "")).strip(),
         quota_limits=limits or None,
         cloud_speech=bool(speech.get("cloud_speech", False)),
+        gemini_vision=bool(free.get("gemini_vision", True)),
+        groq_vision=bool(free.get("groq_vision", False)),
+        openrouter_planner_vision=bool(free.get("openrouter_planner_vision", True)),
+        openrouter_decision_vision=bool(free.get("openrouter_decision_vision", False)),
+        cloudflare_planner_vision=bool(free.get("cloudflare_planner_vision", True)),
+        cloudflare_decision_vision=bool(free.get("cloudflare_decision_vision", False)),
     )

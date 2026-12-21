@@ -29,11 +29,14 @@ def main(argv: list[str] | None = None) -> int:
     doctor.add_argument("--perf", action="store_true", help="Sample CPU and RAM for 10 seconds")
     models = sub.add_parser("models", help="List free models for enabled providers")
     models.add_argument("--refresh", action="store_true", help="Read current free model lists")
+    models.add_argument("--apply", action="store_true", help="Apply suggested model replacements")
+    models.add_argument("--yes", action="store_true", help="Confirm model replacements")
     setup = sub.add_parser("setup", help="First-run provider wizard")
     setup.add_argument("--provider")
     setup.add_argument("--planner-model")
     setup.add_argument("--decision-model")
     setup.add_argument("--base-url", default="")
+    setup.add_argument("--confirm-free", action="store_true", help="Confirm the free plan")
     sub.add_parser("pause", help="Pause capture and actions")
     sub.add_parser("resume", help="Resume after pause")
     sub.add_parser("replay", help="Print timing logs")
@@ -52,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         return _doctor(live=bool(args.live), perf=bool(args.perf))
     if args.command == "models":
-        return _models(refresh=bool(args.refresh))
+        return _models(refresh=bool(args.refresh), apply=bool(args.apply), yes=bool(args.yes))
     if args.command == "skills":
         return _skills(args.action, args.name)
     if args.command == "setup":
@@ -63,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
             decision_model=args.decision_model,
             base_url=args.base_url,
             interactive=interactive,
+            confirm_free_plan=bool(args.confirm_free),
         )
         print(f"Saved provider settings to {path}")
         print("API key stored in the OS keychain.")
@@ -180,6 +184,11 @@ def _doctor(*, live: bool = False, perf: bool = False) -> int:
             print("WARNING: idle budget exceeded")
     print(f"redact contact info: {'on' if config.redact_contact_info else 'off'}")
     print(f"max requests per task: {config.max_requests_per_task}")
+    from brain.billing import is_confirmed
+
+    print("billing-free confirmations:")
+    for name in config.free_providers or ("gemini", "groq", "openrouter", "cloudflare"):
+        print(f"  {name}: {'yes' if is_confirmed(name) else 'no'}")
     from brain.providers.quota import QuotaBook
 
     book = QuotaBook(limits=config.quota_limits)
@@ -218,7 +227,7 @@ def _skills(action: str, name: str | None) -> int:
     return 0
 
 
-def _models(*, refresh: bool) -> int:
+def _models(*, refresh: bool, apply: bool = False, yes: bool = False) -> int:
     """Print free models. Refresh reads provider catalogs and writes a local cache."""
 
     from brain.keystore import default_keystore
@@ -250,6 +259,23 @@ def _models(*, refresh: bool) -> int:
         print(name)
         for model in models:
             print(f"  {model}")
+    from brain.providers.models import review_configured_models
+
+    review = review_configured_models(config, found)
+    for line in review.lines:
+        print(line)
+    if apply and review.replacements:
+        if not yes:
+            answer = input("Apply suggested model replacements? [y/N] ").strip().lower()
+            if answer not in {"y", "yes"}:
+                print("No config changes were made.")
+                return 0
+        from brain.providers.models import apply_model_replacements
+
+        apply_model_replacements(review.replacements)
+        print("Updated local model settings.")
+    elif review.replacements:
+        print("No config changes were made. Re-run with --apply after you confirm.")
     return 0
 
 

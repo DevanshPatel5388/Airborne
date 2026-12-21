@@ -14,18 +14,24 @@ base_url = ""
 enabled = []
 gemini_model = "gemini-2.5-flash"
 groq_model = "openai/gpt-oss-20b"
-openrouter_planner = "meta-llama/llama-3.2-3b-instruct:free"
+openrouter_planner = "nvidia/nemotron-3.5-super-vl:free"
 openrouter_decision = "meta-llama/llama-3.2-3b-instruct:free"
 cloudflare_planner = "@cf/meta/llama-4-scout-17b-16e-instruct"
 cloudflare_decision = "@cf/openai/gpt-oss-20b"
 cloudflare_account_id = ""
+gemini_vision = true
+groq_vision = false
+openrouter_planner_vision = true
+openrouter_decision_vision = false
+cloudflare_planner_vision = true
+cloudflare_decision_vision = false
 
 [free.limits]
-# requests per minute, requests per day
+# requests per minute, requests per day. The router stops at 90% of these.
 gemini = [10, 500]
 groq = [30, 1000]
-openrouter = [20, 200]
-cloudflare = [50, 1000]
+openrouter = [20, 50]
+cloudflare = [10, 40]
 
 [budget]
 max_requests_per_task = 30

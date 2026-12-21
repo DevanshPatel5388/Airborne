@@ -12,9 +12,11 @@ from brain.paths import data_dir
 DEFAULT_LIMITS: dict[str, tuple[int, int]] = {
     "gemini": (10, 500),
     "groq": (30, 1000),
-    "openrouter": (20, 200),
-    "cloudflare": (50, 1000),
+    "openrouter": (20, 50),
+    "cloudflare": (10, 40),
 }
+
+CAP_RATIO = 0.9
 
 
 @dataclass
@@ -40,7 +42,7 @@ class QuotaBook:
     def remaining(self, provider: str) -> QuotaSnapshot:
         """Return remaining free requests for ``provider``."""
 
-        minute_limit, day_limit = self.limits.get(provider, (10, 100))
+        minute_limit, day_limit = self._caps(provider)
         row = self._row(provider)
         return QuotaSnapshot(
             provider,
@@ -69,9 +71,9 @@ class QuotaBook:
 
         data = self._load()
         row = self._row(provider, data)
-        _minute, day_limit = self.limits.get(provider, (10, 100))
+        minute_limit, day_limit = self._caps(provider)
         row["day_count"] = day_limit
-        row["minute_count"] = self.limits.get(provider, (10, 100))[0]
+        row["minute_count"] = minute_limit
         data[provider] = row
         self._save(data)
 
@@ -83,7 +85,7 @@ class QuotaBook:
         blob = data if data is not None else self._load()
         now = time.time()
         minute = int(now // 60)
-        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
         row = dict(blob.get(provider) or {})
         if int(row.get("minute") or 0) != minute:
             row["minute"] = minute
@@ -94,6 +96,10 @@ class QuotaBook:
         row.setdefault("minute_count", 0)
         row.setdefault("day_count", 0)
         return row
+
+    def _caps(self, provider: str) -> tuple[int, int]:
+        minute_limit, day_limit = self.limits.get(provider, (10, 100))
+        return _ninety(minute_limit), _ninety(day_limit)
 
     def _load(self) -> dict[str, dict[str, object]]:
         if not self.path.exists():
@@ -108,3 +114,11 @@ class QuotaBook:
 
     def _save(self, data: dict[str, dict[str, object]]) -> None:
         self.path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _ninety(limit: int) -> int:
+    """Return the self-imposed cap at 90% of a free limit."""
+
+    if limit <= 0:
+        return 0
+    return max(1, int(limit * CAP_RATIO))

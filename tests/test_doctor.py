@@ -23,6 +23,7 @@ def test_doctor_reports_readiness(capsys, monkeypatch) -> None:
     assert "pause hotkey: ctrl+alt+p" in output
     assert "hotkey listener registered:" in output
     assert "max requests per task: 30" in output
+    assert "billing-free confirmations:" in output
     assert "Tesseract found:" in output or (
         "WARNING: Tesseract missing, so frame redaction is OFF and cloud "
         "providers will be blocked until it is installed" in output

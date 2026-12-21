@@ -7,6 +7,7 @@ import webbrowser
 from collections.abc import Callable
 from pathlib import Path
 
+from brain.billing import WARNINGS, confirm_free
 from brain.config import DEFAULT_CONFIG_PATH, FREE_PROVIDERS
 from brain.keystore import KeyStore, default_keystore
 from brain.net.egress import guard_from_config
@@ -63,6 +64,7 @@ def run_wizard(
     interactive: bool = True,
     probe: Callable[[str, str], None] | None = None,
     open_browser: Callable[[str], None] | None = None,
+    confirm_free_plan: bool = False,
 ) -> Path:
     """Walk through each free provider. Any provider may be skipped.
 
@@ -73,6 +75,10 @@ def run_wizard(
     if provider and api_key:
         if provider not in FREE_PROVIDERS:
             raise ValueError(f"{provider} is not a free provider")
+        print(WARNINGS[provider])
+        if not confirm_free_plan:
+            raise ValueError(f"confirm {provider} is on the free plan before saving the key")
+        confirm_free(provider)
         store.set_named(provider, api_key)
         store.set(api_key)
         if probe:
@@ -83,10 +89,16 @@ def run_wizard(
     opener = open_browser or webbrowser.open
     for name in FREE_PROVIDERS:
         print(NOTICE[name])
+        print(WARNINGS[name])
         if interactive:
             answer = input(f"Set up {name}? [y/N/skip] ").strip().lower()
             if answer not in {"y", "yes"}:
                 continue
+            confirmed = input(f"Confirm {name} is on the free plan? [y/N] ").strip().lower()
+            if confirmed not in {"y", "yes"}:
+                print(f"Skipped {name}: free-plan confirmation is required.")
+                continue
+            confirm_free(name)
             print(f"Sign up: {SIGNUP[name]}")
             opener(SIGNUP[name])
             key = getpass.getpass(f"{name} API key (hidden): ").strip()

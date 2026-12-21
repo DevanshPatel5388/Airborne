@@ -55,5 +55,11 @@ def build_session(*, pause: PauseSwitch | None = None) -> Session:
         account_id=config.cloudflare_account_id,
         quota=QuotaBook(limits=config.quota_limits),
         extra_models=cached_free_models(),
+        vision={
+            "gemini": config.gemini_vision,
+            "openrouter": config.openrouter_planner_vision,
+            "cloudflare": config.cloudflare_planner_vision,
+            "groq": config.groq_vision,
+        },
     )
     return Session(router, pause=pause, budget=budget)
