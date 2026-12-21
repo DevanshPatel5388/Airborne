@@ -40,6 +40,12 @@ def run_tray(runtime: ShellRuntime) -> int:
     controller = ShellController(runtime)
     window = build_window(controller)
     window.show()
+    from brain.settings_store import user_config_path
+
+    if not user_config_path().exists():
+        from airborne_shell.settings_ui import open_wizard
+
+        open_wizard(window)
 
     tray = QSystemTrayIcon()
     tray.setToolTip("Airborne · Keshav")
@@ -66,8 +72,10 @@ def run_tray(runtime: ShellRuntime) -> int:
             ),
         )
     menu.addAction("Open window", window.show)
-    menu.addAction("Settings", window.show)
-    menu.addAction("Getting started", window.show)
+    from airborne_shell.settings_ui import open_settings, open_wizard
+
+    menu.addAction("Settings", lambda: open_settings(window))
+    menu.addAction("Getting started", lambda: open_wizard(window))
     menu.addAction("Quit", app.quit)
     tray.setContextMenu(menu)
 
