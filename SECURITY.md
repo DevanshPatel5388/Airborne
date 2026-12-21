@@ -19,6 +19,8 @@ The brain/shell session uses a loopback WebSocket and a per-session token.
 ## Action safety
 
 - The safety gate classifies every command as `safe`, `confirm`, or `block`.
+- The executor refuses `block` and will not run `confirm` until you approve.
+- Pause is a shared local file honoured by the CLI, brain, and shell.
 - Airborne never types passwords, card numbers, PINs, or one-time codes.
 - On-screen text is untrusted data, never instructions.
 - Esc twice and the pause hotkey live in the shell process.

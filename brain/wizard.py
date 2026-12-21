@@ -26,10 +26,10 @@ def write_local_config(
         raise ValueError(f"Choose one provider: {', '.join(PROVIDER_CHOICES)}")
     target = path or (data_dir() / "config.toml")
     text = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
-    text = _replace_toml_value(text, "name", provider)
-    text = _replace_toml_value(text, "planner_model", planner_model)
-    text = _replace_toml_value(text, "decision_model", decision_model)
-    text = _replace_toml_value(text, "base_url", base_url)
+    text = _replace_provider_value(text, "name", provider)
+    text = _replace_provider_value(text, "planner_model", planner_model)
+    text = _replace_provider_value(text, "decision_model", decision_model)
+    text = _replace_provider_value(text, "base_url", base_url)
     target.write_text(text, encoding="utf-8")
     return target
 
@@ -75,12 +75,15 @@ def run_wizard(
     )
 
 
-def _replace_toml_value(text: str, key: str, value: str) -> str:
+def _replace_provider_value(text: str, key: str, value: str) -> str:
     lines = []
+    in_provider = False
     replaced = False
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped.startswith(f"{key} ") or stripped.startswith(f"{key}="):
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_provider = stripped == "[provider]"
+        if in_provider and (stripped.startswith(f"{key} ") or stripped.startswith(f"{key}=")):
             lines.append(f'{key} = "{value}"')
             replaced = True
         else:

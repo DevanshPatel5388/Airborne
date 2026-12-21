@@ -44,7 +44,10 @@ class KeyringStore:
     def get(self) -> str | None:
         import keyring
 
-        return keyring.get_password(SERVICE, ACCOUNT)
+        try:
+            return keyring.get_password(SERVICE, ACCOUNT)
+        except Exception:
+            return None
 
     def set(self, key: str) -> None:
         import keyring

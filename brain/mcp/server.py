@@ -86,7 +86,7 @@ def handle_tool(state: McpState, name: str, arguments: dict[str, Any]) -> dict[s
     if name == "airborne_screenshot":
         if state.pause.paused() or state.last_frame is None:
             return {"protected": True, "image": None}
-        result = filter_payload(state.last_frame, run_ocr=False)
+        result = filter_payload(state.last_frame, run_ocr=True)
         return {"protected": result.protected, "bytes": len(result.image_png)}
     if name == "airborne_do":
         if state.pause.paused() or state.stopped:
@@ -165,13 +165,49 @@ def serve_mcp(host: str, port: int, state: McpState) -> ThreadingHTTPServer:
 
 
 def run_stdio(state: McpState) -> None:
-    """Serve MCP JSON-RPC on stdin/stdout. No network bind."""
+    """Serve MCP JSON-RPC on stdin/stdout. Requires the local MCP token."""
 
+    import os
+
+    expected = os.environ.get("AIRBORNE_MCP_TOKEN") or state.token
+    authed = False
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
         request = json.loads(line)
+        params = dict(request.get("params") or {})
+        if not authed:
+            token = str(params.get("token") or os.environ.get("AIRBORNE_MCP_TOKEN") or "")
+            if token != expected and request.get("method") != "initialize":
+                sys.stdout.write(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": request.get("id"),
+                            "error": {"code": -32000, "message": "auth required"},
+                        }
+                    )
+                    + "\n"
+                )
+                sys.stdout.flush()
+                continue
+            if request.get("method") == "initialize":
+                token = str(params.get("token") or token)
+                if token != expected:
+                    sys.stdout.write(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "error": {"code": -32000, "message": "auth required"},
+                            }
+                        )
+                        + "\n"
+                    )
+                    sys.stdout.flush()
+                    continue
+                authed = True
         response = handle_rpc(state, request)
         if response:
             sys.stdout.write(json.dumps(response) + "\n")

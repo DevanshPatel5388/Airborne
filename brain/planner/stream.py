@@ -43,7 +43,7 @@ def plan_commands(
     accessibility = ""
     images: list[bytes] = []
     if frame is not None:
-        filtered = filter_payload(frame, TextBundle(notes=notes), run_ocr=False)
+        filtered = filter_payload(frame, TextBundle(notes=notes), run_ocr=True)
         accessibility = filtered.accessibility
         images = [filtered.image_png]
         notes = filtered.notes

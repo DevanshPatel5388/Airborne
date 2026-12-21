@@ -2,24 +2,33 @@
 
 from __future__ import annotations
 
+import base64
 import secrets
 import threading
 from typing import Any
 
 from brain.net.local import LocalWebSocket, accept_once, send_json, serve
 from brain.pause import PauseSwitch
+from brain.privacy.types import FrameInput
 from brain.protocol import decode, envelope
-from brain.providers.mock import MockProvider
+from brain.runtime import build_session
 from brain.session import Session
 
 
 class BrainServer:
     """Loopback WebSocket brain."""
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 0) -> None:
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        session: Session | None = None,
+    ) -> None:
         self.token = secrets.token_hex(16)
         self.pause = PauseSwitch()
-        self.session = Session(MockProvider(), pause=self.pause)
+        self.session = session or build_session(pause=self.pause)
+        self.last_frame: FrameInput | None = None
+        self.pending_confirm: str | None = None
         self._sock = serve(host, port, self._unused)
         self.host = host
         self.port = int(self._sock.getsockname()[1])
@@ -83,6 +92,8 @@ class BrainServer:
             return envelope("hello_ok", {"role": "brain"})
         if not authed:
             return envelope("hello_deny", {"reason": "hello required"})
+        if self.pause.paused() and msg_type not in {"pause", "resume", "stop"}:
+            return envelope("state", {"name": "paused"})
         if msg_type == "pause":
             self.pause.pause()
             return envelope("state", {"name": "paused"})
@@ -91,26 +102,48 @@ class BrainServer:
             return envelope("state", {"name": "idle"})
         if msg_type == "stop":
             self.pause.pause()
+            self.pending_confirm = None
             return envelope("state", {"name": "idle", "detail": "stopped"})
-        if msg_type in {"user_text", "transcript"}:
-            if self.pause.paused():
-                return envelope("state", {"name": "paused"})
-            text = str(payload.get("text") or "")
-            commands = self.session.run(text)
-            if commands:
-                line, verdict = commands[0]
-                return envelope("command", {"line": line, "verdict": verdict, "all": commands})
-            return envelope("state", {"name": "done"})
         if msg_type == "frame":
-            if self.pause.paused():
-                return envelope("state", {"name": "paused"})
+            raw = str(payload.get("png_b64") or payload.get("jpeg_b64") or "")
+            if raw:
+                image = base64.b64decode(raw)
+                self.last_frame = FrameInput(
+                    image_png=image,
+                    window_title=str(payload.get("window_title") or ""),
+                    app_name=str(payload.get("app_name") or ""),
+                    url=str(payload.get("url") or ""),
+                )
             return envelope("state", {"name": "thinking"})
+        if msg_type == "confirm_reply":
+            approved = bool(payload.get("approved"))
+            command = self.pending_confirm
+            self.pending_confirm = None
+            if approved and command:
+                return envelope("command", {"line": command, "verdict": "safe"})
+            return envelope("state", {"name": "idle", "detail": "cancelled"})
+        if msg_type in {"user_text", "transcript"}:
+            text = str(payload.get("text") or "")
+            commands = self.session.run(text, self.last_frame)
+            if not commands:
+                return envelope("state", {"name": "done"})
+            line, verdict = commands[0]
+            if verdict == "confirm":
+                self.pending_confirm = line
+                return envelope("confirm", {"line": line, "reason": "needs approval"})
+            if verdict == "block":
+                return envelope("error", {"detail": "blocked by safety gate"})
+            return envelope("command", {"line": line, "verdict": verdict, "all": commands})
         return envelope("error", {"detail": f"unhandled {msg_type}"})
 
 
-def start_brain(host: str = "127.0.0.1", port: int = 0) -> tuple[BrainServer, str, int]:
+def start_brain(
+    host: str = "127.0.0.1",
+    port: int = 0,
+    session: Session | None = None,
+) -> tuple[BrainServer, str, int]:
     """Start a local brain WebSocket server. Returns server, token, and port."""
 
-    server = BrainServer(host, port)
+    server = BrainServer(host, port, session=session)
     server.start()
     return server, server.token, server.port

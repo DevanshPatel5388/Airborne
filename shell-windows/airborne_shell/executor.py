@@ -1,8 +1,10 @@
-"""Execute one command line according to the current mode."""
+"""Execute one command line according to the current mode and safety gate."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
+from brain.safety.gate import classify
 
 
 @dataclass
@@ -14,9 +16,16 @@ class Executor:
     held_keys: list[str] = field(default_factory=list)
     live: bool = False
 
-    def run(self, command: str, *, paused: bool) -> str:
+    def run(self, command: str, *, paused: bool, approved: bool = False) -> str:
         if paused:
             return "paused"
+        decision = classify(command)
+        if decision.verdict == "block":
+            self.actions.append(f"block:{command}")
+            return "block"
+        if decision.verdict == "confirm" and not approved:
+            self.actions.append(f"confirm:{command}")
+            return "confirm"
         if self.mode in {"dry-run", "guide"}:
             self.actions.append(f"preview:{command}")
             return "preview"
@@ -46,7 +55,6 @@ def _drive(command: str) -> None:
     verb = parts[0]
     try:
         from pynput.keyboard import Controller as KeyController
-        from pynput.keyboard import Key
         from pynput.mouse import Button
         from pynput.mouse import Controller as MouseController
     except Exception:
@@ -63,7 +71,6 @@ def _drive(command: str) -> None:
     elif verb == "type":
         text = command.split(" ", 1)[1].strip().strip('"')
         keyboard.type(text)
-    _ = Key
 
 
 def _release_all() -> None:

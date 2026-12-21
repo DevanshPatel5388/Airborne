@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 from brain.providers.base import Provider
 
 
 def speak(text: str, *, cloud: bool = False) -> str:
-    """Speak ``text`` with the OS voice unless cloud speech is explicitly on.
-
-    Returns the text that would be spoken so tests and dry-run can inspect it.
-    """
+    """Speak ``text`` with the OS voice unless cloud speech is explicitly on."""
 
     if cloud:
         return text
@@ -28,31 +28,57 @@ def transcribe_os(
     cloud_provider: Provider | None = None,
     cloud: bool = False,
 ) -> str:
-    """Transcribe push-to-talk audio.
-
-    Cloud transcription runs only when the labelled cloud-speech toggle is on.
-    """
+    """Transcribe push-to-talk audio with the OS engine by default."""
 
     if cloud and cloud_provider is not None:
         return cloud_provider.transcribe(audio)
     if not audio:
         return ""
+    if sys.platform == "win32":
+        return _transcribe_windows(audio)
+    if sys.platform == "darwin":
+        return ""
     return ""
 
 
 def _speak_windows(text: str) -> None:
-    try:
-        import win32com.client  # type: ignore[import-not-found]
+    script = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        f"$s.Speak({_ps_quote(text)})"
+    )
+    _run_os(["powershell", "-NoProfile", "-Command", script])
 
-        speaker = win32com.client.Dispatch("SAPI.SpVoice")
-        speaker.Speak(text)
-    except Exception:
-        return
+
+def _transcribe_windows(audio: bytes) -> str:
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+        handle.write(audio)
+        wav = Path(handle.name)
+    script = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$r = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
+        "$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); "
+        f"$r.SetInputToWaveFile('{wav}'); "
+        "$result = $r.Recognize(); "
+        "if ($result) { $result.Text }"
+    )
+    try:
+        completed = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        return (completed.stdout or "").strip()
+    finally:
+        wav.unlink(missing_ok=True)
+
+
+def _ps_quote(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
 
 
 def _run_os(command: list[str]) -> None:
-    import subprocess
-
     try:
         subprocess.run(command, check=False, capture_output=True)
     except Exception:

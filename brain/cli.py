@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import os
+import stat
 import sys
+from pathlib import Path
 
 from brain import __version__
 from brain.audit import AuditLog
-from brain.config import load_config
-from brain.net.egress import guard_from_config
 from brain.pause import PauseSwitch
 from brain.replay.log import replay
+from brain.runtime import load_runtime_config
 from brain.wizard import run_wizard
 
 PAUSE = PauseSwitch()
@@ -67,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "sent":
         rows = AuditLog().read()
-        print(f"{len(rows)} payloads, {AuditLog().bytes_sent} bytes this process")
+        print(f"{len(rows)} payloads")
         for row in rows:
             print(row.get("kind"), row.get("payload"))
         return 0
@@ -78,8 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         from brain.serve import start_brain
 
         server, token, port = start_brain()
-        token_path = data_dir() / "session.token"
-        token_path.write_text(token, encoding="utf-8")
+        _write_secret(data_dir() / "session.token", token)
+        _write_secret(data_dir() / "session.port", str(port))
         print(f"Brain listening on 127.0.0.1:{port}")
         print("Session token written to the local data folder; it is not logged.")
         try:
@@ -92,17 +94,20 @@ def main(argv: list[str] | None = None) -> int:
         import secrets
 
         from brain.mcp.server import McpState, run_stdio, serve_mcp
-        from brain.providers.mock import MockProvider
-        from brain.session import Session
+        from brain.paths import data_dir
+        from brain.runtime import build_session
 
         token = secrets.token_hex(16)
         pause = PauseSwitch()
-        state = McpState(token, Session(MockProvider(), pause=pause), pause)
+        state = McpState(token, build_session(pause=pause), pause)
+        _write_secret(data_dir() / "mcp.token", token)
         if args.stdio:
+            os.environ["AIRBORNE_MCP_TOKEN"] = token
             run_stdio(state)
             return 0
         server = serve_mcp("127.0.0.1", 8766, state)
         print("MCP listening on 127.0.0.1:8766")
+        print("MCP token written to the local data folder; it is not logged.")
         try:
             server.serve_forever()
         except KeyboardInterrupt:
@@ -113,10 +118,17 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _write_secret(path: Path, value: str) -> None:
+    path.write_text(value, encoding="utf-8")
+    path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+
+
 def _doctor() -> int:
     """Print provider selection and allowed hosts. Does not contact the network."""
 
-    config = load_config()
+    from brain.net.egress import guard_from_config
+
+    config = load_runtime_config()
     try:
         guard = guard_from_config(config)
     except ValueError as exc:
@@ -129,6 +141,7 @@ def _doctor() -> int:
     print(f"provider: {provider}")
     print(f"planner model: {config.provider.planner_model or '(unset)'}")
     print(f"decision model: {config.provider.decision_model or '(unset)'}")
+    print(f"paused: {PAUSE.paused()}")
     print("allowed hosts:")
     for host in sorted(guard.allowed_hosts()):
         print(f"  {host}")

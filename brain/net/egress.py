@@ -140,6 +140,10 @@ class EgressGuard:
 
         self.check_url(url)
         with self._client.stream(method, url, **kwargs) as response:
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if location:
+                    self.check_url(urljoin(url, location))
             yield response
 
     def _deny(self, url: str, reason: str) -> None:
