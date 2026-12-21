@@ -24,6 +24,10 @@ logs/
 data/
 .airborne/
 
+# Eval reports are written to the local data folder. Keep the repo folder.
+evals/reports/*
+!evals/reports/.gitkeep
+
 # OS
 Thumbs.db
 Desktop.ini

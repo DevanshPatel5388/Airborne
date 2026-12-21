@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from brain.elements import ELEMENT_RE
 from brain.privacy.patterns import EMAIL_RE, find_sensitive_spans, high_entropy_secret
 from brain.safety.rules import (
     BLOCK_CATEGORIES,
@@ -95,6 +96,13 @@ class TaskGate:
             self.injection_suspected = True
 
         line = command.strip()
+        if ELEMENT_RE.search(line):
+            return GateDecision(
+                "confirm",
+                "element not found",
+                category="unknown",
+                injection_suspected=self.injection_suspected,
+            )
         target = _target_text(line)
         scan = f"{line} {target}".strip()
         self._remember_click(line, target)

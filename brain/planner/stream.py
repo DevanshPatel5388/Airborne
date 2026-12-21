@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 
-from brain.planner.elements import element_list, tree_is_enough, wants_screenshot
+from brain.elements import element_list, tree_is_enough, wants_screenshot
 from brain.planner.instant import parse_instant
 from brain.privacy.frames import budget_frame
 from brain.privacy.ocr import frames_allowed_for

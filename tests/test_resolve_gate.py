@@ -35,8 +35,11 @@ def _node(
     )
 
 
-def test_unresolved_element_click_is_safe_without_the_list() -> None:
-    assert classify("click element:42").verdict == "safe"
+def test_unresolved_element_click_asks_even_without_the_list() -> None:
+    decision = classify("click element:42")
+    assert decision.verdict == "confirm"
+    assert decision.reason == "element not found"
+    assert classify("click element:99").verdict == "confirm"
 
 
 def test_stream_skills_and_mcp_resolve_element_before_classify() -> None:

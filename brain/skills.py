@@ -6,8 +6,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from brain.elements import ELEMENT_RE
 from brain.paths import data_dir
-from brain.planner.elements import ELEMENT_RE
 from brain.privacy.patterns import find_sensitive_spans
 from brain.privacy.types import AccessibleNode
 from brain.safety.resolve_then_classify import resolve_then_classify

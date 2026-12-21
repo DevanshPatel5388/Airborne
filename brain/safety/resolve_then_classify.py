@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from io import BytesIO
 
-from brain.planner.elements import ELEMENT_RE, resolve_element
+from brain.elements import ELEMENT_RE, resolve_element
 from brain.privacy.ocr import ocr_image
 from brain.privacy.types import AccessibleNode, Rect
 from brain.safety.gate import GateDecision, TaskGate, classify

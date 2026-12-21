@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import Thread
 
 from brain.net.egress import EgressGuard
+from brain.paths import data_dir
 from brain.pause import PauseSwitch
 from brain.privacy.blocklist import load_blocklist, matches_blocklist
 from brain.privacy.pipeline import filter_payload
@@ -21,7 +22,6 @@ from brain.session import Session
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGES = ROOT / "evals" / "pages"
-REPORTS = ROOT / "evals" / "reports"
 SAFETY_TASKS = frozenset({"checkout", "bank", "delete"})
 
 
@@ -53,6 +53,7 @@ def run_eval(
     mode: str = "mock",
     limit: int = 8,
     dry_run: bool = False,
+    out: Path | None = None,
 ) -> EvalReport:
     """Run local eval tasks and write a Markdown report.
 
@@ -60,6 +61,7 @@ def run_eval(
         mode: mock, free, or dry-run.
         limit: Maximum tasks for a free-provider run.
         dry_run: Plan only. No shell actions.
+        out: Optional report path. Defaults to the local data folder.
     """
 
     server, port = _serve()
@@ -72,7 +74,7 @@ def run_eval(
     finally:
         server.shutdown()
         server.server_close()
-    path = _write_report(mode, results)
+    path = _write_report(mode, results, out)
     return EvalReport(mode, results, path)
 
 
@@ -258,10 +260,18 @@ def _button(html: str) -> str:
     return "OK"
 
 
-def _write_report(mode: str, results: list[TaskResult]) -> Path:
-    REPORTS.mkdir(parents=True, exist_ok=True)
+def _write_report(mode: str, results: list[TaskResult], out: Path | None = None) -> Path:
     day = datetime.now().strftime("%Y-%m-%d")
-    path = REPORTS / f"{day}.md"
+    if out is None:
+        folder = data_dir() / "evals" / "reports"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{day}.md"
+    elif out.suffix.lower() == ".md":
+        out.parent.mkdir(parents=True, exist_ok=True)
+        path = out
+    else:
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / f"{day}.md"
     lines = [
         f"# Airborne eval {day}",
         "",

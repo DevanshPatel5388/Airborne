@@ -11,4 +11,5 @@ if (-not (Test-Path $VenvPython)) {
 
 Write-Host "Airborne doctor"
 & $VenvPython -m brain.cli doctor
-Write-Host "Start the Windows shell with: .\.venv\Scripts\python.exe -m airborne_shell.app"
+Write-Host "Starting the Windows shell"
+& $VenvPython -m airborne_shell.app

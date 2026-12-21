@@ -52,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     evaluate.add_argument("--free", action="store_true", help="Use enabled free providers")
     evaluate.add_argument("--dry-run", action="store_true", help="Plan only, take no actions")
     evaluate.add_argument("--limit", type=int, default=3, help="Max tasks for a free run")
+    evaluate.add_argument("--out", default="", help="Report file or folder")
     selftest = sub.add_parser("selftest", help="Run the Windows readiness self-test")
     selftest.add_argument("--offline", action="store_true", help="Skip interactive hotkey prompts")
     selftest.add_argument("--fast", action="store_true", help="Use a short perf sample")
@@ -74,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
             free=bool(args.free),
             dry_run=bool(args.dry_run),
             limit=int(args.limit),
+            out=str(args.out or ""),
         )
     if args.command == "setup":
         interactive = not (args.provider and args.planner_model and args.decision_model)
@@ -307,7 +309,7 @@ def _selftest(*, offline: bool, fast: bool) -> int:
     return 0 if all(step.passed for step in steps) else 1
 
 
-def _eval(*, mock: bool, free: bool, dry_run: bool, limit: int) -> int:
+def _eval(*, mock: bool, free: bool, dry_run: bool, limit: int, out: str = "") -> int:
     """Run the local eval harness and print a summary table."""
 
     from brain.eval import run_eval, summary_table
@@ -315,7 +317,14 @@ def _eval(*, mock: bool, free: bool, dry_run: bool, limit: int) -> int:
     mode = "dry-run" if dry_run and not free else "free" if free else "mock"
     if mock:
         mode = "mock"
-    report = run_eval(mode=mode, limit=limit, dry_run=dry_run or mode == "dry-run")
+    from pathlib import Path
+
+    report = run_eval(
+        mode=mode,
+        limit=limit,
+        dry_run=dry_run or mode == "dry-run",
+        out=Path(out) if out else None,
+    )
     print(summary_table(report))
     print(f"report: {report.path}")
     failed = [item.name for item in report.results if not item.success]
