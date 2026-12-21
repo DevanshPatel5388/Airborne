@@ -58,6 +58,7 @@ cd shell-macos && make app
 .\.venv\Scripts\airborne.exe sent
 .\.venv\Scripts\airborne.exe serve
 .\.venv\Scripts\airborne.exe mcp
+.\.venv\Scripts\airborne.exe mcp --stdio
 .\.venv\Scripts\python.exe -m airborne_shell.app
 ```
 

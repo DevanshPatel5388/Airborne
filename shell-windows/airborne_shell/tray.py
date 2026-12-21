@@ -16,6 +16,9 @@ def run_tray(runtime: ShellRuntime) -> int:
     tray = QSystemTrayIcon()
     tray.setToolTip("Airborne · Keshav")
     tray.setVisible(True)
+    from airborne_shell.hotkeys import start_hotkeys
+
+    start_hotkeys(on_pause=runtime.toggle_pause)
     overlay = QWidget()
     overlay.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
     label = QLabel("Keshav", overlay)

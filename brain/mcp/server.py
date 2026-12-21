@@ -1,8 +1,9 @@
-"""Local MCP-style tool server. Localhost only, token required, same privacy gate."""
+"""Local MCP server. Localhost only, token required, same privacy gate."""
 
 from __future__ import annotations
 
 import json
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -19,6 +20,38 @@ TOOLS = (
     "airborne_pause",
     "airborne_stop",
 )
+
+TOOL_SCHEMAS = [
+    {
+        "name": "airborne_screenshot",
+        "description": "Return a privacy-filtered screenshot summary.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "airborne_do",
+        "description": "Run a request through the safety gate.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "airborne_status",
+        "description": "Return pause, stop, and budget state.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "airborne_pause",
+        "description": "Pause capture and actions.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "airborne_stop",
+        "description": "Stop the current task.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
 
 
 class McpState:
@@ -67,6 +100,36 @@ def handle_tool(state: McpState, name: str, arguments: dict[str, Any]) -> dict[s
     return {"error": "unhandled"}
 
 
+def handle_rpc(state: McpState, request: dict[str, Any]) -> dict[str, Any]:
+    """Handle one MCP JSON-RPC request."""
+
+    req_id = request.get("id")
+    method = str(request.get("method") or "")
+    params = dict(request.get("params") or {})
+    if method == "initialize":
+        result: dict[str, Any] = {
+            "protocolVersion": "2024-11-05",
+            "serverInfo": {"name": "airborne", "version": "0.1.0"},
+            "capabilities": {"tools": {}},
+        }
+    elif method == "tools/list":
+        result = {"tools": TOOL_SCHEMAS}
+    elif method == "tools/call":
+        name = str(params.get("name") or "")
+        arguments = dict(params.get("arguments") or {})
+        payload = handle_tool(state, name, arguments)
+        result = {"content": [{"type": "text", "text": json.dumps(payload)}]}
+    elif method == "notifications/initialized":
+        return {}
+    else:
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32601, "message": f"unknown method {method}"},
+        }
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
 def serve_mcp(host: str, port: int, state: McpState) -> ThreadingHTTPServer:
     """Bind the MCP HTTP server to loopback only."""
 
@@ -82,9 +145,12 @@ def serve_mcp(host: str, port: int, state: McpState) -> ThreadingHTTPServer:
                 return
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"{}")
-            tool = str(body.get("tool") or "")
-            arguments = dict(body.get("arguments") or {})
-            result = handle_tool(state, tool, arguments)
+            if "method" in body:
+                result = handle_rpc(state, body)
+            else:
+                tool = str(body.get("tool") or "")
+                arguments = dict(body.get("arguments") or {})
+                result = handle_tool(state, tool, arguments)
             payload = json.dumps(result).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -96,3 +162,17 @@ def serve_mcp(host: str, port: int, state: McpState) -> ThreadingHTTPServer:
             return
 
     return ThreadingHTTPServer((host, port), Handler)
+
+
+def run_stdio(state: McpState) -> None:
+    """Serve MCP JSON-RPC on stdin/stdout. No network bind."""
+
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        request = json.loads(line)
+        response = handle_rpc(state, request)
+        if response:
+            sys.stdout.write(json.dumps(response) + "\n")
+            sys.stdout.flush()

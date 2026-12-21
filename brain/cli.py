@@ -33,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("replay", help="Print timing logs")
     sub.add_parser("sent", help="Print the What was sent audit log")
     sub.add_parser("serve", help="Start the local brain server")
-    sub.add_parser("mcp", help="Start the local MCP server")
+    mcp = sub.add_parser("mcp", help="Start the local MCP server")
+    mcp.add_argument("--stdio", action="store_true", help="Speak MCP JSON-RPC on stdin/stdout")
     args = parser.parse_args(argv)
 
     if args.version:
@@ -71,27 +72,35 @@ def main(argv: list[str] | None = None) -> int:
             print(row.get("kind"), row.get("payload"))
         return 0
     if args.command == "serve":
+        import time
+
+        from brain.paths import data_dir
         from brain.serve import start_brain
 
         server, token, port = start_brain()
+        token_path = data_dir() / "session.token"
+        token_path.write_text(token, encoding="utf-8")
         print(f"Brain listening on 127.0.0.1:{port}")
-        print("Session token is in the local process only; it is not logged.")
-        _ = token
+        print("Session token written to the local data folder; it is not logged.")
         try:
-            server.serve_forever()
+            while True:
+                time.sleep(0.5)
         except KeyboardInterrupt:
-            server.shutdown()
+            server.stop()
         return 0
     if args.command == "mcp":
         import secrets
 
-        from brain.mcp.server import McpState, serve_mcp
+        from brain.mcp.server import McpState, run_stdio, serve_mcp
         from brain.providers.mock import MockProvider
         from brain.session import Session
 
         token = secrets.token_hex(16)
         pause = PauseSwitch()
         state = McpState(token, Session(MockProvider(), pause=pause), pause)
+        if args.stdio:
+            run_stdio(state)
+            return 0
         server = serve_mcp("127.0.0.1", 8766, state)
         print("MCP listening on 127.0.0.1:8766")
         try:

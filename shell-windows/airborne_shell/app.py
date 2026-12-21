@@ -10,7 +10,7 @@ from airborne_shell.runtime import ShellRuntime
 def main() -> int:
     """Start the Windows shell. On other systems, run a dry local loop."""
 
-    runtime = ShellRuntime(mode="dry-run")
+    runtime = ShellRuntime(mode="dry-run", live=sys.platform == "win32")
     if sys.platform != "win32":
         print("Airborne shell dry loop. Keshav:", runtime.hover())
         print("Pause badge:", runtime.toggle_pause() or "(running)")

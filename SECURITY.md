@@ -7,6 +7,7 @@ allowlist is loopback plus the host of the one provider in config. Redirects
 to any other host are denied. Proxy environment variables are ignored.
 
 MCP and `airborne serve` bind to `127.0.0.1` and require a local bearer token.
+The brain/shell session uses a loopback WebSocket and a per-session token.
 
 ## Secrets
 

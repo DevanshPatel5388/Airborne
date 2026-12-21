@@ -8,6 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EGRESS = ROOT / "brain" / "net" / "egress.py"
+LOCAL_NET = ROOT / "brain" / "net" / "local.py"
+SHELL_LINK = ROOT / "shell-windows" / "airborne_shell" / "link.py"
 PROVIDER_HOSTS = ROOT / "brain" / "net" / "provider_hosts.py"
 
 NETWORK_MODULES = frozenset(
@@ -66,8 +68,12 @@ def _imported_modules(tree: ast.AST) -> set[str]:
 
 def test_only_egress_imports_http_clients() -> None:
     offenders: list[str] = []
-    for path in (ROOT / "brain").rglob("*.py"):
-        if path == EGRESS:
+    scan_roots = [ROOT / "brain", ROOT / "shell-windows"]
+    paths: list[Path] = []
+    for root in scan_roots:
+        paths.extend(root.rglob("*.py"))
+    for path in paths:
+        if path in {EGRESS, LOCAL_NET, SHELL_LINK}:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         imported = _imported_modules(tree)

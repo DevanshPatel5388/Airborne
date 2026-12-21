@@ -1,50 +1,116 @@
-"""Local brain server. Binds to 127.0.0.1 on a random high port."""
+"""Local brain server. WebSocket on 127.0.0.1, random high port, session token."""
 
 from __future__ import annotations
 
-import json
 import secrets
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
+from typing import Any
 
+from brain.net.local import LocalWebSocket, accept_once, send_json, serve
 from brain.pause import PauseSwitch
+from brain.protocol import decode, envelope
 from brain.providers.mock import MockProvider
 from brain.session import Session
 
 
-def start_brain(host: str = "127.0.0.1", port: int = 0) -> tuple[ThreadingHTTPServer, str, int]:
-    """Start a local brain HTTP server. Returns server, token, and port."""
+class BrainServer:
+    """Loopback WebSocket brain."""
 
-    if host not in {"127.0.0.1", "localhost", "::1"}:
-        raise ValueError("brain server binds to localhost only")
-    token = secrets.token_hex(16)
-    pause = PauseSwitch()
-    session = Session(MockProvider())
+    def __init__(self, host: str = "127.0.0.1", port: int = 0) -> None:
+        self.token = secrets.token_hex(16)
+        self.pause = PauseSwitch()
+        self.session = Session(MockProvider(), pause=self.pause)
+        self._sock = serve(host, port, self._unused)
+        self.host = host
+        self.port = int(self._sock.getsockname()[1])
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:  # noqa: N802
-            if self.headers.get("Authorization") != f"Bearer {token}":
-                self.send_response(401)
-                self.end_headers()
-                return
-            length = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(length) or b"{}")
-            if body.get("type") == "pause":
-                pause.pause()
-                payload = {"paused": True}
-            elif body.get("type") == "resume":
-                pause.resume()
-                payload = {"paused": False}
-            else:
-                payload = {"commands": session.run(str(body.get("text") or ""))}
-            raw = json.dumps(payload).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
 
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A003
+    def stop(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
             return
 
-    server = ThreadingHTTPServer((host, port), Handler)
-    return server, token, int(server.server_address[1])
+    def _unused(self, _ws: LocalWebSocket) -> None:
+        return
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            ws = accept_once(self._sock)
+            if ws is None:
+                continue
+            threading.Thread(target=self._client, args=(ws,), daemon=True).start()
+
+    def _client(self, ws: LocalWebSocket) -> None:
+        authed = False
+        try:
+            while True:
+                raw = ws.recv_text()
+                if raw is None:
+                    return
+                if raw == "":
+                    continue
+                try:
+                    message = decode(raw)
+                except ValueError:
+                    send_json(ws, envelope("hello_deny", {"reason": "bad envelope"}))
+                    return
+                reply = self.handle(message, authed)
+                if message["type"] == "hello" and reply["type"] == "hello_ok":
+                    authed = True
+                send_json(ws, reply)
+                if reply["type"] == "hello_deny":
+                    return
+        finally:
+            ws.close()
+
+    def handle(self, message: dict[str, Any], authed: bool) -> dict[str, Any]:
+        """Handle one protocol message."""
+
+        msg_type = str(message["type"])
+        payload = dict(message.get("payload") or {})
+        if msg_type == "hello":
+            token = str(payload.get("token") or "")
+            version = payload.get("protocol_version")
+            if token != self.token or version != 1:
+                return envelope("hello_deny", {"reason": "auth or version"})
+            return envelope("hello_ok", {"role": "brain"})
+        if not authed:
+            return envelope("hello_deny", {"reason": "hello required"})
+        if msg_type == "pause":
+            self.pause.pause()
+            return envelope("state", {"name": "paused"})
+        if msg_type == "resume":
+            self.pause.resume()
+            return envelope("state", {"name": "idle"})
+        if msg_type == "stop":
+            self.pause.pause()
+            return envelope("state", {"name": "idle", "detail": "stopped"})
+        if msg_type in {"user_text", "transcript"}:
+            if self.pause.paused():
+                return envelope("state", {"name": "paused"})
+            text = str(payload.get("text") or "")
+            commands = self.session.run(text)
+            if commands:
+                line, verdict = commands[0]
+                return envelope("command", {"line": line, "verdict": verdict, "all": commands})
+            return envelope("state", {"name": "done"})
+        if msg_type == "frame":
+            if self.pause.paused():
+                return envelope("state", {"name": "paused"})
+            return envelope("state", {"name": "thinking"})
+        return envelope("error", {"detail": f"unhandled {msg_type}"})
+
+
+def start_brain(host: str = "127.0.0.1", port: int = 0) -> tuple[BrainServer, str, int]:
+    """Start a local brain WebSocket server. Returns server, token, and port."""
+
+    server = BrainServer(host, port)
+    server.start()
+    return server, server.token, server.port
