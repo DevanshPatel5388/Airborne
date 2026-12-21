@@ -14,6 +14,9 @@ if (-not (Test-Path ".\.venv\Scripts\python.exe")) {
 .\.venv\Scripts\python.exe -m pip install -e ".[windows,build]"
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --windowed --name Airborne `
     --paths . --paths shell-windows `
+    --add-data "assets;assets" `
+    --add-data "config.toml;." `
+    --add-data "brain\privacy\blocklist.toml;brain\privacy" `
     --hidden-import brain --hidden-import airborne_shell `
     shell-windows\airborne_shell\app.py
 

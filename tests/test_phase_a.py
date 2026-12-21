@@ -94,6 +94,7 @@ def test_confirm_step_stops_the_plan(tmp_path, monkeypatch) -> None:
     assert planned.steps[-1].verdict == "confirm"
     assert planned.steps[-1].status == "waiting"
     assert not any(step.command.startswith("done") for step in planned.steps)
+    assert any(command.startswith("done") for command, _verdict in planned.remaining)
 
 
 def test_gemini_planner_uses_mock_http(tmp_path, monkeypatch) -> None:

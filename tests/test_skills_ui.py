@@ -26,6 +26,13 @@ def test_skill_replay_matches_live_name(tmp_path, monkeypatch) -> None:
     planned = play_skill("save note", nodes)
     assert planned[0][0].startswith("click ")
     assert planned[0][1] == "safe"
+    from airborne_shell.runtime import ShellRuntime
+
+    runtime = ShellRuntime()
+    runtime.last_nodes = nodes
+    runtime.executor.nodes = nodes
+    play_skill("save note", nodes, runtime)
+    assert runtime.executor.actions
 
 
 def test_log_search_finds_sent_payload(tmp_path, monkeypatch) -> None:

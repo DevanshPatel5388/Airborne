@@ -71,9 +71,10 @@ def run_planned_task(
     commands = reply.get("payload", {}).get("all") or []
     if not commands and reply.get("type") == "command":
         commands = [(reply["payload"].get("line"), reply["payload"].get("verdict"))]
-    if reply.get("type") == "confirm" and not commands:
+    if reply.get("type") in {"confirm", "error"} and not commands:
         line = str(reply.get("payload", {}).get("line") or "")
-        commands = [(line, "confirm")]
+        verdict = "confirm" if reply.get("type") == "confirm" else "block"
+        commands = [(line, verdict)] if line else []
     allowed = approved or set()
     normalized: list[tuple[str, str]] = []
     for item in commands:

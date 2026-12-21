@@ -77,7 +77,7 @@ def run_tray(runtime: ShellRuntime) -> int:
     from airborne_shell.skills_ui import open_logs, open_skills
 
     menu.addAction("Open window", window.show)
-    menu.addAction("Skills", lambda: open_skills(window))
+    menu.addAction("Skills", lambda: open_skills(window, runtime))
     menu.addAction("Logs", lambda: open_logs(window))
     from airborne_shell.settings_ui import open_settings, open_wizard
 
@@ -107,7 +107,7 @@ def run_tray(runtime: ShellRuntime) -> int:
 
     def talk_start() -> None:
         talk_started["on"] = True
-        runtime.state = "listening"
+        controller.talk_start()
         window.refresh()
 
     def talk_end() -> None:

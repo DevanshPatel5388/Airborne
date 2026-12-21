@@ -43,6 +43,12 @@ def run_loop(runtime: ShellRuntime, *, once: bool = False) -> None:
                 window_title=desktop.window.title,
                 app_name=desktop.window.app_name,
             )
+            port_path = data_dir() / "session.port"
+            if link is not None and port_path.exists():
+                current_port = int(port_path.read_text(encoding="utf-8").strip())
+                if current_port != link.port:
+                    link.close()
+                    link = _connect()
             if frame and link is not None:
                 link.send(
                     "frame",
@@ -51,6 +57,7 @@ def run_loop(runtime: ShellRuntime, *, once: bool = False) -> None:
                         "changed": True,
                         "window_title": desktop.window.title,
                         "app_name": desktop.window.app_name,
+                        "nodes": _node_payload(runtime.last_nodes),
                     },
                 )
             if runtime.live_talk and not runtime.pause.paused:
@@ -129,6 +136,28 @@ def _apply_reply(runtime: ShellRuntime, result: str, text: str) -> None:
         speak("Keshav needs your confirmation")
     elif result not in {"idle", "paused"}:
         speak(f"Keshav heard {text}")
+
+
+def _node_payload(nodes: list) -> list[dict[str, object]]:
+    """Send control names and bounds. Password fields are omitted."""
+
+    payload = []
+    for node in nodes:
+        if getattr(node, "is_password", False):
+            continue
+        bounds = None
+        if node.bounds is not None:
+            bounds = [node.bounds.x, node.bounds.y, node.bounds.w, node.bounds.h]
+        payload.append(
+            {
+                "role": node.role,
+                "name": node.name,
+                "bounds": bounds,
+                "enabled": node.enabled,
+                "element_id": node.element_id,
+            }
+        )
+    return payload
 
 
 def _connect() -> BrainLink | None:

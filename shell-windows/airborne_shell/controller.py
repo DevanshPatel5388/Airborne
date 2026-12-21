@@ -5,7 +5,7 @@ from __future__ import annotations
 from airborne_shell.loop import _connect, handle_user_text, send_talk
 from airborne_shell.runtime import ShellRuntime
 from airborne_shell.task import TaskRun, continue_plan, run_planned_task
-from airborne_shell.voice import record_seconds
+from airborne_shell.voice import HoldRecorder, record_seconds
 
 
 class ShellController:
@@ -20,6 +20,7 @@ class ShellController:
         self.last_error = ""
         self.last_fix = ""
         self.requests_used = 0
+        self.recorder = HoldRecorder()
 
     def start_task(self, text: str) -> TaskRun:
         """Plan and run ``text`` through the same path as a spoken task."""
@@ -99,11 +100,20 @@ class ShellController:
         self.runtime.state = "idle"
         self.events.append("Denied")
 
+    def talk_start(self) -> None:
+        """Begin hold-to-talk capture."""
+
+        self.runtime.state = "listening"
+        self.recorder.start()
+
     def talk(self, audio: bytes | None = None) -> str:
         """Hold-to-talk: transcribe and start the task."""
 
         self.runtime.state = "listening"
-        clip = audio if audio is not None else record_seconds(2.5)
+        if audio is not None:
+            clip = audio
+        else:
+            clip = self.recorder.stop() or record_seconds(2.5)
         link = _connect()
         try:
             result = send_talk(self.runtime, clip, link)

@@ -7,15 +7,27 @@ from brain.privacy.types import AccessibleNode
 from brain.skills import delete_skill, list_skills, load_skill, replay_steps
 
 
-def play_skill(name: str, nodes: list[AccessibleNode] | None = None) -> list[tuple[str, str]]:
+def play_skill(
+    name: str,
+    nodes: list[AccessibleNode] | None = None,
+    runtime: object | None = None,
+) -> list[tuple[str, str]]:
     """Replay a skill with zero AI calls. A missing target stops and asks."""
 
     skill = load_skill(name)
     steps = [str(item) for item in skill["steps"]]
-    return replay_steps(steps, nodes or [])
+    planned = replay_steps(steps, nodes or [])
+    if runtime is not None:
+        for line, verdict in planned:
+            if verdict == "block":
+                break
+            result = runtime.act(line, approved=False)
+            if result in {"confirm", "block", "paused"} or "could not find" in line:
+                break
+    return planned
 
 
-def open_skills(parent=None) -> None:
+def open_skills(parent=None, runtime: object | None = None) -> None:
     """List, show, play, and delete local skills."""
 
     from PySide6.QtWidgets import (
@@ -61,7 +73,8 @@ def open_skills(parent=None) -> None:
         name = current()
         if not name:
             return
-        planned = play_skill(name)
+        nodes = getattr(runtime, "last_nodes", []) if runtime is not None else []
+        planned = play_skill(name, nodes, runtime)
         detail.setPlainText("\n".join(f"{line} [{verdict}]" for line, verdict in planned))
 
     def delete_current() -> None:

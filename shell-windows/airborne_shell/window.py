@@ -10,10 +10,26 @@ from airborne_shell.task import plain_words
 from airborne_shell.viewmodel import plan_rows, protected_banner, state_pill, usage_bars
 
 
+def _asset_path(name: str) -> Path:
+    """Find a theme file in the repo or in a portable build."""
+
+    import sys
+
+    roots = [Path(__file__).resolve().parents[2] / "assets"]
+    frozen = getattr(sys, "_MEIPASS", "")
+    if frozen:
+        roots.insert(0, Path(frozen) / "assets")
+    for root in roots:
+        candidate = root / name
+        if candidate.exists():
+            return candidate
+    return roots[0] / name
+
+
 def theme_colours(dark: bool) -> dict[str, str]:
     """Load light or dark colours from assets/theme.json."""
 
-    path = Path(__file__).resolve().parents[2] / "assets" / "theme.json"
+    path = _asset_path("theme.json")
     data = json.loads(path.read_text(encoding="utf-8"))
     palette = data["dark" if dark else "light"]
     palette["red"] = data["error"]["red"]
@@ -312,14 +328,16 @@ def build_window(controller: ShellController):
     )
     replay.clicked.connect(_open_replay)
     remember.clicked.connect(remember_skill)
-    mic.pressed.connect(lambda: setattr(controller.runtime, "state", "listening"))
+    mic.pressed.connect(controller.talk_start)
     mic.released.connect(lambda: (controller.talk(), refresh()))
 
     from airborne_shell.settings_ui import open_settings, open_wizard
     from airborne_shell.skills_ui import open_logs, open_skills
 
     footer_buttons["Settings"].clicked.connect(lambda: open_settings(window))
-    footer_buttons["Skills"].clicked.connect(lambda: open_skills(window))
+    footer_buttons["Skills"].clicked.connect(
+        lambda: open_skills(window, controller.runtime)
+    )
     footer_buttons["Logs"].clicked.connect(lambda: open_logs(window))
     footer_buttons["Setup"].clicked.connect(lambda: open_wizard(window))
     footer_buttons["Help"].clicked.connect(open_help)

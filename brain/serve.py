@@ -140,6 +140,7 @@ class BrainServer:
                     window_title=str(payload.get("window_title") or ""),
                     app_name=str(payload.get("app_name") or ""),
                     url=str(payload.get("url") or ""),
+                    nodes=_nodes_from_payload(payload.get("nodes")),
                 )
             if self.last_frame is not None:
                 self.live.observe_frame(self.last_frame)
@@ -159,11 +160,44 @@ class BrainServer:
             line, verdict = commands[0]
             if verdict == "confirm":
                 self.pending_confirm = line
-                return envelope("confirm", {"line": line, "reason": "needs approval"})
+                return envelope(
+                    "confirm",
+                    {"line": line, "reason": "needs approval", "all": commands},
+                )
             if verdict == "block":
-                return envelope("error", {"detail": "blocked by safety gate"})
+                return envelope(
+                    "error",
+                    {"detail": "blocked by safety gate", "all": commands},
+                )
             return envelope("command", {"line": line, "verdict": verdict, "all": commands})
         return envelope("error", {"detail": f"unhandled {msg_type}"})
+
+
+def _nodes_from_payload(raw: object) -> list[object]:
+    """Rebuild accessibility nodes sent by the shell. Password values stay out."""
+
+    from brain.privacy.types import AccessibleNode, Rect
+
+    if not isinstance(raw, list):
+        return []
+    nodes = []
+    for item in raw:
+        if not isinstance(item, dict) or item.get("is_password"):
+            continue
+        bounds = item.get("bounds")
+        rect = None
+        if isinstance(bounds, list) and len(bounds) == 4:
+            rect = Rect(int(bounds[0]), int(bounds[1]), int(bounds[2]), int(bounds[3]))
+        nodes.append(
+            AccessibleNode(
+                role=str(item.get("role") or ""),
+                name=str(item.get("name") or ""),
+                bounds=rect,
+                enabled=bool(item.get("enabled", True)),
+                element_id=int(item.get("element_id") or 0),
+            )
+        )
+    return nodes
 
 
 def start_brain(

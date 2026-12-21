@@ -37,6 +37,45 @@ class VoiceSession:
         return speak(text, cloud=False)
 
 
+class HoldRecorder:
+    """Record while push-to-talk is held, then return one WAV clip."""
+
+    def __init__(self, sample_rate: int = 16000) -> None:
+        self.sample_rate = sample_rate
+        self._chunks: list[bytes] = []
+        self._stream = None
+
+    def start(self) -> None:
+        """Begin capturing microphone audio."""
+
+        self._chunks = []
+        try:
+            import sounddevice as sd
+        except Exception:
+            self._stream = None
+            return
+
+        def _callback(indata, _frames, _time, _status) -> None:
+            self._chunks.append(bytes(indata))
+
+        self._stream = sd.RawInputStream(
+            samplerate=self.sample_rate,
+            channels=1,
+            dtype="int16",
+            callback=_callback,
+        )
+        self._stream.start()
+
+    def stop(self) -> bytes:
+        """Stop capturing and return the WAV bytes."""
+
+        if self._stream is not None:
+            self._stream.stop()
+            self._stream.close()
+            self._stream = None
+        return _wav_bytes(b"".join(self._chunks), self.sample_rate)
+
+
 def record_seconds(seconds: float = 3.0, sample_rate: int = 16000) -> bytes:
     """Record a short WAV clip from the default microphone."""
 
