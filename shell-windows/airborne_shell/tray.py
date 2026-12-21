@@ -163,4 +163,21 @@ def run_tray(runtime: ShellRuntime) -> int:
             host.stop()
 
     app.aboutToQuit.connect(shutdown)
+
+    import signal
+
+    def _interrupt(_signum: int, _frame: object) -> None:
+        app.quit()
+
+    signal.signal(signal.SIGINT, _interrupt)
+    signal.signal(signal.SIGTERM, _interrupt)
+
+    original_close = window.closeEvent
+
+    def close_event(event: object) -> None:
+        app.quit()
+        if original_close is not None:
+            original_close(event)
+
+    window.closeEvent = close_event  # type: ignore[method-assign]
     return app.exec()

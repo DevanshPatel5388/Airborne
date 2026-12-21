@@ -42,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("replay", help="Print timing logs")
     sub.add_parser("sent", help="Print the What was sent audit log")
     sub.add_parser("serve", help="Start the local brain server")
+    sub.add_parser("stop", help="Stop the running Airborne process")
     skills = sub.add_parser("skills", help="List, show, or delete local skills")
     skills.add_argument("action", choices=["list", "show", "delete"])
     skills.add_argument("name", nargs="?")
@@ -68,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
         return _models(refresh=bool(args.refresh), apply=bool(args.apply), yes=bool(args.yes))
     if args.command == "skills":
         return _skills(args.action, args.name)
+    if args.command == "stop":
+        from brain.shutdown import stop_airborne
+
+        print(stop_airborne())
+        return 0
     if args.command == "hotkey-debug":
         from airborne_shell.hotkey_debug import run_hotkey_debug
 
