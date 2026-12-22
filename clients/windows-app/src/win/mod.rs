@@ -46,7 +46,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use self::overlay::Overlay;
 use self::web::Web;
-use crate::buddy::{Buddy, Pt};
+use crate::buddy::{Buddy, Pt, State};
 use crate::data::{Shortcut, Store};
 use crate::model::{Act, App};
 use crate::paint::{self, Canvas, Fonts, Pill};
@@ -242,7 +242,7 @@ struct Shell {
     panel_hidden: Instant,
     looked: Instant,
     pushed: Instant,
-    drawn: (i32, i32, bool),
+    drawn: (i32, i32, bool, State, String),
     every: u32,
     dirty: bool,
     quit: bool,
@@ -388,7 +388,7 @@ fn run() -> Result<(), String> {
         panel_hidden: started,
         looked: started,
         pushed: started,
-        drawn: (i32::MIN, 0, false),
+        drawn: (i32::MIN, 0, false, State::Idle, String::new()),
         every: 0,
         dirty: true,
         quit: false,
@@ -1022,7 +1022,14 @@ impl Shell {
         };
         let flip = b.pose.tip.0 + 300.0 > f64::from(area.right) / s;
         let still = !b.animating() && b.pose.breath == 0.0;
-        let place = ((b.pose.tip.0 * s) as i32, (b.pose.tip.1 * s) as i32, self.app.dark);
+        // Everything a still picture of him depends on.
+        let place = (
+            (b.pose.tip.0 * s) as i32,
+            (b.pose.tip.1 * s) as i32,
+            self.app.dark,
+            b.state,
+            b.label.clone(),
+        );
         if !(still && self.drawn == place && self.keshav.shown) {
             self.drawn = place;
             let [x, y, w, h] = paint::bounds(b, flip);

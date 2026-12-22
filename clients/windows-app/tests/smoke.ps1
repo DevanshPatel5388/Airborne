@@ -13,6 +13,7 @@ public static class W {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte s, uint f, UIntPtr e);
@@ -103,6 +104,61 @@ Write-Host ("idle: {0:n1} % of one core, {1:n0} MB (app)" -f $cpu, ($App.Working
 Check ($cpu -lt 6) "idle use stays low"
 Stop-App
 
+function Ask($text) {
+  if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); $null = Until "the panel is back" 5 { Seen "Airborne" }; Start-Sleep -Milliseconds 600 }
+  [System.Windows.Forms.SendKeys]::SendWait("$text{ENTER}")
+}
+function Note-Window { Get-Process notepad | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1 }
+function First-Line {
+  # The edit control's first visible line: did it really scroll?
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle((Note-Window).MainWindowHandle)
+  $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ClassNameProperty), "Edit"
+  $e = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+  if (-not $e) { return -1 }
+  return [int][W]::SendMessageW([IntPtr]$e.Current.NativeWindowHandle, 0xCE, 0, 0)
+}
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+$long = Join-Path $env:TEMP "airborne-smoke.txt"
+1..400 | ForEach-Object { "Line $_ of an ordinary text file" } | Set-Content $long
+foreach ($m in "background", "drive") {
+  Write-Host "`n== Acting for real: $m"
+  Start-Process notepad $long; Start-Sleep 2
+  $r = [System.Windows.Automation.AutomationElement]::FromHandle((Note-Window).MainWindowHandle).Current.BoundingRectangle
+  [W]::SetCursorPos([int]($r.X + $r.Width / 3), [int]($r.Y + $r.Height / 2)) | Out-Null
+  [W]::SetForegroundWindow((Note-Window).MainWindowHandle) | Out-Null; Start-Sleep 1
+  Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $true; mode = $m; drive_consent = $true })
+  $null = Until "the panel opens" 30 { Seen "Airborne" }
+  Start-Sleep 3
+  $from = First-Line
+  Ask "scroll down"
+  Start-Sleep -Milliseconds 500; (Shot "09-$m").Dispose()
+  $null = Until "the request ends" 30 { $t = Tasks; $t.Count -ge 1 -and $t[0].state -in "done", "stopped" }
+  Start-Sleep 1
+  $t = Tasks; if ($t.Count) { Write-Host ("$($t[0].state): " + (@($t[0].steps | ForEach-Object { "$($_.text) [$($_.status)]" }) -join ', ') + " / " + (@($t[0].notes) -join " | ")) }
+  $to = First-Line
+  Check ($to -gt $from) "Notepad really scrolled (first line $from -> $to)"
+  (Shot "09-$m-after").Dispose()
+  Stop-App
+  Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+}
+
+Write-Host "`n== Guide, a wrong key and a missing microphone"
+Start-Process notepad; Start-Sleep 2
+Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $true; mode = "guide" })
+$null = Until "the panel opens" 30 { Seen "Airborne" }
+Start-Sleep 3; Ask "show me the search field"
+Start-Sleep -Milliseconds 1200; (Shot "10-guide").Dispose()
+$null = Until "Guide ends" 40 { $t = Tasks; $t.Count -ge 1 -and $t[0].state -in "done", "stopped" }
+if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1 }
+$null = Button "Airborne" "Settings"
+$null = Until "Settings opens" 15 { Seen "Airborne Settings" }
+$null = Button "Airborne Settings" "Voice"; Start-Sleep -Milliseconds 500
+$null = Button "Airborne Settings" "Test"; Start-Sleep 5
+Check (-not $App.HasExited) "a missing microphone does no harm"
+(Shot "11-voice").Dispose()
+Stop-App
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+
 Write-Host "`n== Hidden from pictures of the screen"
 $before = Shot "07-before"
 Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $false; mode = "dry-run" })
@@ -119,9 +175,24 @@ Check ($differs -lt $points / 100) "the panel is not in a picture of the screen 
 Stop-App
 
 Write-Host "`n== First start"
-Start-App $null
+Start-App (@{ let_model_see = $true })
 $null = Until "setup opens" 30 { Seen "Welcome to Airborne" }
 Start-Sleep 2; (Shot "08-setup").Dispose()
+$null = Button "Welcome to Airborne" "Gemini Recommended Free Google key. Best at reading screens."
+Start-Sleep 1
+$h = [W]::FindWindowW("AirborneWindow", "Welcome to Airborne")
+$e = $null
+$c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), "Gemini key"
+$e = [System.Windows.Automation.AutomationElement]::FromHandle($h).FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+if ($e) {
+  $e.SetFocus(); Start-Sleep -Milliseconds 300
+  [System.Windows.Forms.SendKeys]::SendWait("not-a-real-key-0000{ENTER}"); Start-Sleep 6
+  (Shot "08-setup-key").Dispose()
+  $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text)
+  $text = @([System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll([System.Windows.Automation.TreeScope]::Descendants, $c) | ForEach-Object { $_.Current.Name }) -join " "
+  Check ($text -match "refused that key") "a wrong key is refused by Google and not saved"
+  Check (-not (cmdkey /list | Select-String "Airborne/")) "nothing is in Credential Manager"
+} else { Check $false "the key field" }
 Check (-not (@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($App.Id)" | Where-Object { $_.Name -like "python*" }).Count)) "no brain runs before setup is done"
 Stop-App
 if ($Bad.Count) { throw "$($Bad.Count) checks failed: $($Bad -join '; ')" }
