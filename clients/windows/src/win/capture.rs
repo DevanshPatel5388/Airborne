@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use airborne_client_core::backend::{Capture, Frame, Place};
 use airborne_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo};
 use airborne_client_core::protocol::DisplayInfo;
-use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Graphics::Capture::{
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
@@ -42,6 +44,9 @@ use crate::winlist;
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(2);
+/// Two screen refreshes at 60 Hz, and how often to wait for them.
+const SETTLE: Duration = Duration::from_millis(34);
+const SETTLE_ROUNDS: u32 = 4;
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("capture: {what}: {e}")
@@ -151,6 +156,17 @@ impl Stream {
         })
     }
 
+    /// The last queued frame; the ones before it are given back.
+    fn drain(&self) -> Option<Direct3D11CaptureFrame> {
+        let mut newest = None;
+        while let Ok(f) = self.pool.TryGetNextFrame() {
+            if let Some(old) = newest.replace(f) {
+                let _ = old.Close();
+            }
+        }
+        newest
+    }
+
     /// The newest frame: drain what Windows queued, keep the last, read it
     /// back. Waits for the first frame; later, an unchanged screen reuses the
     /// previous one.
@@ -162,10 +178,19 @@ impl Stream {
                 Duration::ZERO
             };
         loop {
-            let mut newest = None;
-            while let Ok(f) = self.pool.TryGetNextFrame() {
-                if let Some(old) = newest.replace(f) {
-                    let _ = old.Close();
+            let mut newest = self.drain();
+            // The pool holds two frames. While both wait here Windows drops
+            // newer ones, so what was queued can be from the middle of a
+            // change (a window fading in, text half drawn that recognition
+            // cannot read yet). Now that a buffer is free, take what follows
+            // until the screen settles. An unchanged screen skips this.
+            if newest.is_some() {
+                for _ in 0..SETTLE_ROUNDS {
+                    std::thread::sleep(SETTLE);
+                    let Some(f) = self.drain() else { break };
+                    if let Some(old) = newest.replace(f) {
+                        let _ = old.Close();
+                    }
                 }
             }
             if let Some(f) = newest {
