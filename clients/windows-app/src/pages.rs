@@ -29,7 +29,14 @@ mod tests {
             let p = page(name, "n0nce");
             assert!(p.contains(&format!("data-page=\"{name}\"")) && !p.contains("%JS%") && !p.contains("%NONCE%"));
             assert!(p.len() < 1_500_000, "NavigateToString takes 2 MB");
-            for bad in ["fetch(", "XMLHttpRequest", "localStorage", "src=\"http", "href=\"http", "eval("] {
+            for bad in [
+                "fetch(",
+                "XMLHttpRequest",
+                "localStorage",
+                "src=\"http",
+                "href=\"http",
+                "eval(",
+            ] {
                 assert!(!p.contains(bad), "{bad}");
             }
         }

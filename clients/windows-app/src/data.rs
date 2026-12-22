@@ -35,7 +35,12 @@ impl Shortcut {
     }
     pub fn display(&self) -> String {
         let mut out = Vec::new();
-        for (on, name) in [(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift"), (self.win, "Win")] {
+        for (on, name) in [
+            (self.ctrl, "Ctrl"),
+            (self.alt, "Alt"),
+            (self.shift, "Shift"),
+            (self.win, "Win"),
+        ] {
             if on {
                 out.push(name.to_string());
             }
@@ -184,11 +189,19 @@ impl Settings {
             return false;
         };
         if next.mode == "drive" && !next.drive_consent {
-            next.mode = if self.mode == "drive" { "dry-run".into() } else { self.mode.clone() };
+            next.mode = if self.mode == "drive" {
+                "dry-run".into()
+            } else {
+                self.mode.clone()
+            };
         }
         let shortcuts = [Some(next.talk), next.open, next.pause, next.stop];
         let used: Vec<Shortcut> = shortcuts.into_iter().flatten().collect();
-        if used.iter().enumerate().any(|(i, s)| s.problem().is_some() || used[..i].contains(s)) {
+        if used
+            .iter()
+            .enumerate()
+            .any(|(i, s)| s.problem().is_some() || used[..i].contains(s))
+        {
             return false;
         }
         *self = next;
@@ -299,7 +312,17 @@ impl Memory {
         if one.is_empty() || secret.iter().any(|w| lower.contains(w)) {
             return;
         }
-        let stated = ["remember ", "i prefer ", "i always ", "i never ", "i like ", "i use ", "call me ", "always ", "never "];
+        let stated = [
+            "remember ",
+            "i prefer ",
+            "i always ",
+            "i never ",
+            "i like ",
+            "i use ",
+            "call me ",
+            "always ",
+            "never ",
+        ];
         let list = if stated.iter().any(|p| lower.starts_with(p)) {
             &mut self.preferences
         } else {
@@ -367,7 +390,10 @@ mod tests {
     fn files_survive_a_round_trip_and_damage() {
         let dir = std::env::temp_dir().join(format!("airborne-app-{}", std::process::id()));
         let store = Store { dir: Some(dir.clone()) };
-        let s = Settings { mode: "guide".into(), ..Settings::default() };
+        let s = Settings {
+            mode: "guide".into(),
+            ..Settings::default()
+        };
         store.save("settings.json", &s);
         assert_eq!(store.load::<Settings>("settings.json"), s);
         std::fs::write(dir.join("settings.json"), "{ not json").unwrap();

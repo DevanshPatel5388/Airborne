@@ -61,7 +61,8 @@ pub fn list(names: &[String]) -> String {
 pub fn disclosure(s: &Settings) -> String {
     let r = s.recipients();
     let mut out = if r.is_empty() {
-        "Airborne reads your screen and the text of the app you are using on this PC only, while a task runs.".to_string()
+        "Airborne reads your screen and the text of the app you are using on this PC only, while a task runs."
+            .to_string()
     } else {
         let voice = if s.speech == "off" { "" } else { ", your voice" };
         format!(
@@ -74,7 +75,9 @@ pub fn disclosure(s: &Settings) -> String {
         out.push_str(" On its free plan Google may use what it receives to improve its products.");
     }
     if s.memory {
-        out.push_str(" Memory is on: your requests also carry a short list of your recent tasks and stated preferences.");
+        out.push_str(
+            " Memory is on: your requests also carry a short list of your recent tasks and stated preferences.",
+        );
     }
     out
 }
@@ -133,10 +136,22 @@ pub fn notice(code: &str, message: &str) -> (String, String) {
     let model = if has(&["401", "403", "api key not valid", "invalid api key", "unauthorized"]) {
         Some(("The model refused the key", "Check the key in Settings > Models."))
     } else if has(&["429", "quota", "rate limit", "resource_exhausted", "overloaded"]) {
-        Some(("The model is busy or out of quota", "Wait a minute, or try again tomorrow if today's free quota is used up."))
+        Some((
+            "The model is busy or out of quota",
+            "Wait a minute, or try again tomorrow if today's free quota is used up.",
+        ))
     } else if has(&["readtimeout", "timed out", "timeout"]) {
-        Some(("The model took too long", "Try again, or pick a faster model in Settings > Models."))
-    } else if has(&["connecterror", "getaddrinfo", "name resolution", "network", "refused to connect"]) {
+        Some((
+            "The model took too long",
+            "Try again, or pick a faster model in Settings > Models.",
+        ))
+    } else if has(&[
+        "connecterror",
+        "getaddrinfo",
+        "name resolution",
+        "network",
+        "refused to connect",
+    ]) {
         Some(("Could not reach the model", "Check your internet connection."))
     } else {
         None

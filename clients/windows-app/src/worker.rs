@@ -33,8 +33,13 @@ pub enum Cmd {
     Settings(Box<Settings>),
     /// Start (or restart) the brain now, so the first task does not wait.
     Connect,
-    Run { text: String, memory: String },
-    TalkStart { memory: String },
+    Run {
+        text: String,
+        memory: String,
+    },
+    TalkStart {
+        memory: String,
+    },
     /// PCM16 24 kHz mono.
     Audio(Vec<u8>),
     TalkEnd,
@@ -49,7 +54,9 @@ pub enum Out {
     /// "off", "starting", "ready" or "failed", with the reason.
     Brain(&'static str, String),
     /// A task (or a recording) began: the screen is being shared from now.
-    Began { app: String },
+    Began {
+        app: String,
+    },
     /// A brain event as it came, for the window's model.
     Event(String),
     /// He flies there while the gate decides.
@@ -326,9 +333,11 @@ impl<H: Host> Worker<H> {
             }
             Some((self.host.find_app(&s.private_app)?, s.private_app.clone()))
         } else if mode == Mode::Background {
-            Some(self.host.front_app().ok_or(
-                "Background needs an app to work in. Click its window once, then ask again.",
-            )?)
+            Some(
+                self.host
+                    .front_app()
+                    .ok_or("Background needs an app to work in. Click its window once, then ask again.")?,
+            )
         } else {
             None
         };
@@ -386,10 +395,9 @@ impl<H: Host> Worker<H> {
             why = c.c.log.last().cloned().unwrap_or_default();
             std::thread::sleep(Duration::from_millis(150));
         }
-        Err(if why.starts_with(NOT_MASKED) {
-            format!("I could not check the screen for private data, so I sent nothing ({}).", &why[NOT_MASKED.len()..])
-        } else {
-            "That window is hidden or minimized, so there was nothing to look at.".into()
+        Err(match why.strip_prefix(NOT_MASKED) {
+            Some(why) => format!("I could not check the screen for private data, so I sent nothing ({why})."),
+            None => "That window is hidden or minimized, so there was nothing to look at.".into(),
         })
     }
 
@@ -409,7 +417,9 @@ impl<H: Host> Worker<H> {
         to.extend(disclosure::brain_recipient(&brain.url));
         let ok = self.settings.accepted.clone().unwrap_or_default();
         if let Some(new) = to.iter().find(|r| !ok.contains(r)) {
-            return Err(format!("Nothing was sent: the brain would also send to {new}, which you have not accepted."));
+            return Err(format!(
+                "Nothing was sent: the brain would also send to {new}, which you have not accepted."
+            ));
         }
         let events = Rc::new(RefCell::new(VecDeque::new()));
         let sink = events.clone();
@@ -440,7 +450,11 @@ impl<H: Host> Worker<H> {
             self.tell(Out::Stopped);
             return self.tell(Out::Ended(None));
         }
-        let events: Vec<String> = self.conn.as_ref().map(|c| c.events.borrow_mut().drain(..).collect()).unwrap_or_default();
+        let events: Vec<String> = self
+            .conn
+            .as_ref()
+            .map(|c| c.events.borrow_mut().drain(..).collect())
+            .unwrap_or_default();
         for e in &events {
             self.follow(e);
             self.tell(Out::Event(e.clone()));
@@ -472,8 +486,12 @@ impl<H: Host> Worker<H> {
 
     /// What the task state and the companion need from an event.
     fn follow(&mut self, text: &str) {
-        let Ok(v) = serde_json::from_str::<Value>(text) else { return };
-        let (Some(conn), Some(task)) = (&self.conn, &mut self.task) else { return };
+        let Ok(v) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        let (Some(conn), Some(task)) = (&self.conn, &mut self.task) else {
+            return;
+        };
         let d = &v["data"];
         let num = |k: &str| d["params"][k].as_f64();
         let seq = |v: &Value| v.as_u64().map(|n| n as u32);
@@ -520,7 +538,13 @@ impl<H: Host> Worker<H> {
                     let parsed = lines::parse(line).ok();
                     let here = parsed.as_ref().and_then(Line::point);
                     let at = known.or_else(|| here.and_then(|(x, y)| conn.c.on_screen(seq(&c["frame_seq"]), x, y)));
-                    let ran = conn.c.results.iter().rev().find(|r| r.cmd_id == id).is_none_or(|r| r.ok);
+                    let ran = conn
+                        .c
+                        .results
+                        .iter()
+                        .rev()
+                        .find(|r| r.cmd_id == id)
+                        .is_none_or(|r| r.ok);
                     match at {
                         Some(p) if ran => say.push(Out::Acted(p)),
                         Some(_) => say.push(Out::Withdrawn),
@@ -540,13 +564,24 @@ impl<H: Host> Worker<H> {
                         let b = at(x.map(|x| x + w), y.map(|y| y + h));
                         at(x, y).zip(b).map(|(a, b)| {
                             let r = [a.0, a.1, b.0 - a.0, b.1 - a.1];
-                            if kind == "rect" { Shape::Rect(r) } else { Shape::Circle(r) }
+                            if kind == "rect" {
+                                Shape::Rect(r)
+                            } else {
+                                Shape::Circle(r)
+                            }
                         })
                     }
-                    kind @ ("arrow" | "line") => at(num("x1"), num("y1")).zip(at(num("x2"), num("y2"))).map(|(a, b)| {
-                        if kind == "arrow" { Shape::Arrow(a, b) } else { Shape::Line(a, b) }
-                    }),
-                    "text" => at(num("x"), num("y")).map(|p| Shape::Text(p, d["params"]["text"].as_str().unwrap_or("").into())),
+                    kind @ ("arrow" | "line") => {
+                        at(num("x1"), num("y1")).zip(at(num("x2"), num("y2"))).map(|(a, b)| {
+                            if kind == "arrow" {
+                                Shape::Arrow(a, b)
+                            } else {
+                                Shape::Line(a, b)
+                            }
+                        })
+                    }
+                    "text" => at(num("x"), num("y"))
+                        .map(|p| Shape::Text(p, d["params"]["text"].as_str().unwrap_or("").into())),
                     _ => None,
                 };
                 say.extend(shape.map(|s| Out::Draw(s, ttl)));

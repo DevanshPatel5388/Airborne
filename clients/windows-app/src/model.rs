@@ -81,7 +81,11 @@ impl App {
             }
         }
         App {
-            memory: if settings.memory { store.load("memory.json") } else { Memory::default() },
+            memory: if settings.memory {
+                store.load("memory.json")
+            } else {
+                Memory::default()
+            },
             settings,
             store,
             tasks,
@@ -118,7 +122,11 @@ impl App {
     }
 
     fn context(&self) -> String {
-        if self.settings.memory { self.memory.context() } else { String::new() }
+        if self.settings.memory {
+            self.memory.context()
+        } else {
+            String::new()
+        }
     }
 
     fn push(&mut self, acts: &mut Vec<Act>) {
@@ -269,7 +277,14 @@ impl App {
                     self.buddy.say(&label, false, now);
                 }
             }
-            Out::Draw(shape, secs) => self.buddy.draw(shape, now + secs.max(if self.settings.mode == "guide" { buddy::HOLD } else { 0.0 })),
+            Out::Draw(shape, secs) => self.buddy.draw(
+                shape,
+                now + secs.max(if self.settings.mode == "guide" {
+                    buddy::HOLD
+                } else {
+                    0.0
+                }),
+            ),
             Out::Stopped => {
                 self.answer.clear();
                 self.buddy.clear_ink();
@@ -299,7 +314,11 @@ impl App {
                 self.save_history();
                 if !failed && !self.paused {
                     let done = self.tasks.first().is_some_and(|t| t.state == "done");
-                    if let Some(a) = self.buddy.set(if done { State::Done } else { State::Idle }, if done { "Done" } else { "" }, now) {
+                    if let Some(a) = self.buddy.set(
+                        if done { State::Done } else { State::Idle },
+                        if done { "Done" } else { "" },
+                        now,
+                    ) {
                         acts.push(self.answered(a));
                     }
                 }
@@ -329,11 +348,19 @@ impl App {
             "computer.label.updated" => {
                 let label = str_of("label");
                 // "Listening" from the brain means it waits for the next request.
-                let label = if label == "Listening" && !self.listening { String::new() } else { label };
+                let label = if label == "Listening" && !self.listening {
+                    String::new()
+                } else {
+                    label
+                };
                 if self.paused || label.is_empty() {
                     return; // the end of the task sets the last state
                 }
-                let detail = self.tasks.first().and_then(|t| t.steps.iter().rev().find(|s| s.status == "active")).map(|s| s.text.clone());
+                let detail = self
+                    .tasks
+                    .first()
+                    .and_then(|t| t.steps.iter().rev().find(|s| s.status == "active"))
+                    .map(|s| s.text.clone());
                 if let Some(a) = self.buddy.set_label(&label, detail.as_deref(), now) {
                     acts.push(self.answered(a));
                 }
@@ -354,9 +381,13 @@ impl App {
                 self.fail(&code, &message, now, acts);
             }
             "confirm.request" => {
-                let (id, summary) = (str_of("confirm_id"), airborne_client_core::hide::hide(&str_of("summary")));
+                let (id, summary) = (
+                    str_of("confirm_id"),
+                    airborne_client_core::hide::hide(&str_of("summary")),
+                );
                 let cmd = str_of("cmd_id");
-                self.buddy.ask(&id, &summary, d["countdown_s"].as_f64().unwrap_or(5.0), now);
+                self.buddy
+                    .ask(&id, &summary, d["countdown_s"].as_f64().unwrap_or(5.0), now);
                 match self.steps().iter_mut().rev().find(|s| !cmd.is_empty() && s.id == cmd) {
                     Some(s) => s.status = "waiting".into(),
                     None => self.steps().push(Step {
@@ -385,7 +416,12 @@ impl App {
                         ..Step::default()
                     };
                     match self.steps().iter_mut().find(|s| s.id == id && !id.is_empty()) {
-                        Some(s) => *s = Step { waited: s.waited, ..step },
+                        Some(s) => {
+                            *s = Step {
+                                waited: s.waited,
+                                ..step
+                            }
+                        }
                         None => self.steps().push(step),
                     }
                     if self.buddy.state == State::Working {
@@ -650,20 +686,52 @@ mod tests {
     #[test]
     fn a_request_becomes_a_task_with_steps_and_a_result() {
         let mut a = app();
-        assert!(matches!(&a.ask("search for Jev", 1.0)[..], [Act::Hush, Act::Worker(Cmd::Run { .. })]));
-        ev(&mut a, "task.updated", json!({"task_id": 5, "title": "search for Jev", "state": "active", "notes": []}));
+        assert!(matches!(
+            &a.ask("search for Jev", 1.0)[..],
+            [Act::Hush, Act::Worker(Cmd::Run { .. })]
+        ));
+        ev(
+            &mut a,
+            "task.updated",
+            json!({"task_id": 5, "title": "search for Jev", "state": "active", "notes": []}),
+        );
         ev(&mut a, "computer.label.updated", json!({"label": "Working"}));
-        ev(&mut a, "computer.commands", json!({"cmds": [{"cmd_id": "c1", "line": "click 10 20"}]}));
-        ev(&mut a, "confirm.request", json!({"confirm_id": "q", "cmd_id": "c2", "summary": "Press Send", "countdown_s": 5.0}));
+        ev(
+            &mut a,
+            "computer.commands",
+            json!({"cmds": [{"cmd_id": "c1", "line": "click 10 20"}]}),
+        );
+        ev(
+            &mut a,
+            "confirm.request",
+            json!({"confirm_id": "q", "cmd_id": "c2", "summary": "Press Send", "countdown_s": 5.0}),
+        );
         let v = a.view(1.0);
-        assert_eq!((v["status"].as_str(), v["tasks"][0]["steps"][1]["status"].as_str()), (Some("Waiting for you"), Some("waiting")));
-        assert!(matches!(&a.ui(&json!({"do": "answer", "yes": true}), 2.0)[..], [Act::Worker(Cmd::Answer(_, true))]));
-        ev(&mut a, "clock.report", json!({"cmd_id": "c1", "obs": 12.0, "inf": 300.0}));
+        assert_eq!(
+            (v["status"].as_str(), v["tasks"][0]["steps"][1]["status"].as_str()),
+            (Some("Waiting for you"), Some("waiting"))
+        );
+        assert!(matches!(
+            &a.ui(&json!({"do": "answer", "yes": true}), 2.0)[..],
+            [Act::Worker(Cmd::Answer(_, true))]
+        ));
+        ev(
+            &mut a,
+            "clock.report",
+            json!({"cmd_id": "c1", "obs": 12.0, "inf": 300.0}),
+        );
         ev(&mut a, "say", json!({"text": "Found one."}));
-        ev(&mut a, "task.updated", json!({"task_id": 5, "title": "search for Jev", "state": "done", "notes": []}));
+        ev(
+            &mut a,
+            "task.updated",
+            json!({"task_id": 5, "title": "search for Jev", "state": "done", "notes": []}),
+        );
         a.worker(Out::Ended(None), 3.0);
         let v = a.view(3.0);
-        assert_eq!((v["status"].as_str(), v["answer"].as_str(), v["active"].as_bool()), (Some("Ready"), Some("Found one."), Some(false)));
+        assert_eq!(
+            (v["status"].as_str(), v["answer"].as_str(), v["active"].as_bool()),
+            (Some("Ready"), Some("Found one."), Some(false))
+        );
         assert_eq!(v["tasks"][0]["steps"][0]["think"], 300.0);
         assert!(a.tasks[0].steps.iter().all(|s| s.status == "done"));
         assert_eq!(a.buddy.state, State::Done);
@@ -699,8 +767,16 @@ mod tests {
     #[test]
     fn private_values_never_reach_history() {
         let mut a = app();
-        ev(&mut a, "task.updated", json!({"task_id": 1, "title": "pay with 4111 1111 1111 1111", "state": "active", "notes": ["Password: Zebra!plum"]}));
-        ev(&mut a, "computer.commands", json!({"cmds": [{"cmd_id": "c1", "line": "type \"4111 1111 1111 1111\""}]}));
+        ev(
+            &mut a,
+            "task.updated",
+            json!({"task_id": 1, "title": "pay with 4111 1111 1111 1111", "state": "active", "notes": ["Password: Zebra!plum"]}),
+        );
+        ev(
+            &mut a,
+            "computer.commands",
+            json!({"cmds": [{"cmd_id": "c1", "line": "type \"4111 1111 1111 1111\""}]}),
+        );
         let all = serde_json::to_string(&a.tasks).unwrap();
         assert!(!all.contains("4111") && !all.contains("Zebra"), "{all}");
     }
@@ -708,7 +784,10 @@ mod tests {
     #[test]
     fn the_key_never_comes_back_to_a_window() {
         let mut a = app();
-        let acts = a.ui(&json!({"do": "key", "provider": "Gemini", "value": "AIzaTESTTESTTEST"}), 1.0);
+        let acts = a.ui(
+            &json!({"do": "key", "provider": "Gemini", "value": "AIzaTESTTESTTEST"}),
+            1.0,
+        );
         assert!(matches!(&acts[..], [Act::SaveKey("Gemini", _)]));
         assert!(!a.view(1.0).to_string().contains("AIzaTEST"));
     }

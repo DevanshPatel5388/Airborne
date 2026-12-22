@@ -55,7 +55,9 @@ impl Host for Fake {
             .spawn()
             .map_err(|e| e.to_string())?;
         let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
         let port = line.trim().strip_prefix("PORT ").ok_or("no port")?;
         Ok(Brain {
             url: format!("ws://127.0.0.1:{port}/v1/session"),
@@ -67,7 +69,11 @@ impl Host for Fake {
         Some((APP, "Notepad".into()))
     }
     fn find_app(&mut self, name: &str) -> Result<TargetBinding, String> {
-        if name == "Notepad" { Ok(APP) } else { Err(format!("{name} is not open")) }
+        if name == "Notepad" {
+            Ok(APP)
+        } else {
+            Err(format!("{name} is not open"))
+        }
     }
     fn display(&mut self, d: &[DisplayInfo]) -> u32 {
         d.first().map_or(1, |d| d.id)
@@ -81,7 +87,10 @@ impl Host for Fake {
     fn monitor(&mut self) -> Result<UserMonitor, String> {
         let (esc, seen, grabs) = (self.esc.clone(), self.seen.clone(), self.grabs.clone());
         Ok(Box::new(move || {
-            grabs.store(seen.borrow().iter().map(|g| u64::from(*g.borrow())).sum(), Ordering::SeqCst);
+            grabs.store(
+                seen.borrow().iter().map(|g| u64::from(*g.borrow())).sum(),
+                Ordering::SeqCst,
+            );
             (0..esc.swap(0, Ordering::SeqCst))
                 .map(|i| UserEvent {
                     kind: UserEventKind::KeyDown { escape: true },
@@ -110,7 +119,11 @@ fn rig(provider: &'static str, change: impl FnOnce(&mut Settings)) -> Option<Rig
     change(&mut s);
     let (tx, cmds) = channel();
     let (out, rx) = channel();
-    let (grabs, esc, stops) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let (grabs, esc, stops) = (
+        Arc::new(AtomicU64::new(0)),
+        Arc::new(AtomicU64::new(0)),
+        Arc::new(AtomicU64::new(0)),
+    );
     let (g, e, st) = (grabs.clone(), esc.clone(), stops.clone());
     std::thread::spawn(move || {
         let host = Fake {
@@ -123,7 +136,13 @@ fn rig(provider: &'static str, change: impl FnOnce(&mut Settings)) -> Option<Rig
         };
         Worker::new(host, s, st, Box::new(move |o| drop(out.send(o)))).run(cmds);
     });
-    Some(Rig { tx, rx, grabs, esc, stops })
+    Some(Rig {
+        tx,
+        rx,
+        grabs,
+        esc,
+        stops,
+    })
 }
 
 impl Rig {
@@ -138,7 +157,9 @@ impl Rig {
         let mut all = Vec::new();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(60) {
-            let Ok(o) = self.rx.recv_timeout(Duration::from_secs(60)) else { break };
+            let Ok(o) = self.rx.recv_timeout(Duration::from_secs(60)) else {
+                break;
+            };
             if let (Some(yes), Out::Event(e)) = (yes, &o) {
                 let v: serde_json::Value = serde_json::from_str(e).unwrap();
                 if v["type"] == "confirm.request" {
@@ -159,7 +180,11 @@ impl Rig {
 fn kinds(all: &[Out]) -> Vec<String> {
     all.iter()
         .filter_map(|o| match o {
-            Out::Event(e) => Some(serde_json::from_str::<serde_json::Value>(e).ok()?["type"].as_str()?.to_string()),
+            Out::Event(e) => Some(
+                serde_json::from_str::<serde_json::Value>(e).ok()?["type"]
+                    .as_str()?
+                    .to_string(),
+            ),
             _ => None,
         })
         .collect()
@@ -172,8 +197,15 @@ fn a_task_runs_ends_and_shares_nothing_afterwards() {
     let all = r.until_end(Some(true));
     assert_eq!(all.last(), Some(&Out::Ended(None)), "{all:?}");
     assert!(all.contains(&Out::Brain("ready", String::new())));
-    assert!(kinds(&all).iter().any(|k| k == "computer.commands"), "{:?}", kinds(&all));
-    assert!(all.iter().any(|o| matches!(o, Out::Preview(_))) && all.iter().any(|o| matches!(o, Out::Acted(_))), "{all:?}");
+    assert!(
+        kinds(&all).iter().any(|k| k == "computer.commands"),
+        "{:?}",
+        kinds(&all)
+    );
+    assert!(
+        all.iter().any(|o| matches!(o, Out::Preview(_))) && all.iter().any(|o| matches!(o, Out::Acted(_))),
+        "{all:?}"
+    );
     let grabs = r.grabs.load(Ordering::SeqCst);
     assert!(grabs > 0);
     std::thread::sleep(Duration::from_millis(1500));
@@ -182,16 +214,27 @@ fn a_task_runs_ends_and_shares_nothing_afterwards() {
     r.run("search for Jev");
     let again = r.until_end(Some(true));
     assert_eq!(again.last(), Some(&Out::Ended(None)), "{again:?}");
-    assert!(!again.iter().any(|o| matches!(o, Out::Brain(..))), "the brain was not restarted");
-    assert!(!kinds(&again).iter().any(|k| k == "session.created"), "the same session");
+    assert!(
+        !again.iter().any(|o| matches!(o, Out::Brain(..))),
+        "the brain was not restarted"
+    );
+    assert!(
+        !kinds(&again).iter().any(|k| k == "session.created"),
+        "the same session"
+    );
 }
 
 #[test]
 fn nothing_starts_before_the_user_accepts() {
-    let Some(r) = rig("fake:demo", |s| s.accepted = None) else { return };
+    let Some(r) = rig("fake:demo", |s| s.accepted = None) else {
+        return;
+    };
     r.run("search for Jev");
     let all = r.until_end(None);
-    assert!(matches!(&all[..], [Out::Ended(Some(why))] if why.contains("accept")), "{all:?}");
+    assert!(
+        matches!(&all[..], [Out::Ended(Some(why))] if why.contains("accept")),
+        "{all:?}"
+    );
 }
 
 #[test]

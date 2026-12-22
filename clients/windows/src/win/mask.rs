@@ -29,8 +29,8 @@ use windows::Win32::UI::Accessibility::{
     UIA_EditControlTypeId, UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_ValueValuePropertyId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, IsWindow, WS_EX_LAYERED,
-    WS_EX_TRANSPARENT,
+    GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowDisplayAffinity, GetWindowLongPtrW, IsWindow,
+    WDA_NONE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
 };
 use windows::core::{BSTR, Interface};
 
@@ -76,6 +76,16 @@ struct Seen {
     shell: bool,
     browser: bool,
     protected: bool,
+    /// One of this process's own windows that takes clicks (the app's panel).
+    ours: bool,
+}
+
+/// Left out of every capture (the app's own windows): the picture shows what
+/// is behind it, so it covers nothing.
+fn unseen(h: isize) -> bool {
+    let mut affinity = 0u32;
+    // SAFETY: a read-only query with a valid out pointer; a stale handle fails.
+    unsafe { GetWindowDisplayAffinity(probe::hwnd(h), &mut affinity) }.is_ok() && affinity != WDA_NONE.0
 }
 
 /// The windows as they were just before a capture.
@@ -173,7 +183,8 @@ impl Masker {
                 hwnd: w.hwnd,
                 pid,
                 rect: [l, t, r - l, b - t],
-                solid: ex & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) == 0,
+                solid: ex & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) == 0 && !unseen(w.hwnd),
+                ours: pid == std::process::id() && ex & WS_EX_TRANSPARENT.0 == 0,
                 shell: winlist::is_shell_window(&w.class),
                 browser: BROWSERS.contains(&file.as_str()),
                 protected,
@@ -219,13 +230,17 @@ impl Masker {
             Place::Front => {
                 // SAFETY: read-only queries.
                 let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) }.0 as isize;
-                self.look(None).0.iter().any(|w| w.hwnd == front && w.protected)
+                self.look(None)
+                    .0
+                    .iter()
+                    .any(|w| w.hwnd == front && (w.protected || w.ours))
             }
             Place::Point([x, y]) => {
                 for w in self.look(None).0 {
                     let r = w.rect.map(|v| v as f64);
                     if x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3] {
-                        if w.protected {
+                        // Its own buttons are the user's to press.
+                        if w.protected || w.ours {
                             return true;
                         }
                         if w.solid {

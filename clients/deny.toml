@@ -31,6 +31,11 @@ allow = [
   "Unlicense",
   # Independent JPEG Group License, permissive (FSF free); jpeg-encoder, Linux client.
   "IJG",
+  # The Windows app draws its companion with tiny-skia (BSD-3-Clause), which
+  # brings arrayref (BSD-2-Clause) and zlib-rs (Zlib). All permissive.
+  "BSD-3-Clause",
+  "BSD-2-Clause",
+  "Zlib",
 ]
 # r-efi is offered as MIT OR Apache-2.0 OR LGPL-2.1-or-later; we take MIT or Apache-2.0.
 

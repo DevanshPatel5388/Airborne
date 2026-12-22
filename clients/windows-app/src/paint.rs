@@ -104,7 +104,10 @@ fn drop_path() -> Path {
     let mut b = PathBuilder::new();
     b.move_to(3.0, 3.0);
     b.line_to(18.43, 7.34);
-    let (a0, a1) = ((7.34f32 - 16.0).atan2(18.43 - 16.0), (18.43f32 - 16.0).atan2(7.34 - 16.0));
+    let (a0, a1) = (
+        (7.34f32 - 16.0).atan2(18.43 - 16.0),
+        (18.43f32 - 16.0).atan2(7.34 - 16.0),
+    );
     let n = 48;
     for i in 1..=n {
         let a = a0 + (a1 - a0) * i as f32 / n as f32;
@@ -251,12 +254,22 @@ impl Canvas<'_> {
         };
         let r = (radius * self.scale * 2.0).ceil() as f32 + 2.0;
         let (x, y) = ((bounds.left() - r).floor(), (bounds.top() - r).floor());
-        let (w, h) = ((bounds.width() + 2.0 * r).ceil() as u32 + 1, (bounds.height() + 2.0 * r).ceil() as u32 + 1);
+        let (w, h) = (
+            (bounds.width() + 2.0 * r).ceil() as u32 + 1,
+            (bounds.height() + 2.0 * r).ceil() as u32 + 1,
+        );
         let Some(mut layer) = Pixmap::new(w, h) else { return };
         layer.fill_path(path, &solid(c, a), FillRule::Winding, t.post_translate(-x, -y), None);
         blur(&mut layer, radius * self.scale);
         let dy = (dy * self.scale).round() as i32;
-        self.px.draw_pixmap(x as i32, y as i32 + dy, layer.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        self.px.draw_pixmap(
+            x as i32,
+            y as i32 + dy,
+            layer.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
     }
 
     pub fn buddy(&mut self, b: &Buddy, now: f64) {
@@ -326,7 +339,8 @@ impl Canvas<'_> {
             let t = t.pre_translate(12.5, 12.5).pre_concat(Transform::from_rotate(-45.0));
             self.fill(&o, &solid((255, 255, 255), 0.35), t);
         }
-        self.px.stroke_path(&drop, &solid((255, 255, 255), 0.95), &stroke_of(1.6), t, None);
+        self.px
+            .stroke_path(&drop, &solid((255, 255, 255), 0.95), &stroke_of(1.6), t, None);
         self.glyph(b.state, t);
     }
 
@@ -352,9 +366,7 @@ impl Canvas<'_> {
             paint.shader = g;
         }
         if let Some(r) = Rect::from_xywh(-7.0, -24.0, 14.0, 48.0) {
-            let t = t
-                .pre_translate(14.0 + x, 14.0)
-                .pre_concat(Transform::from_rotate(25.0));
+            let t = t.pre_translate(14.0 + x, 14.0).pre_concat(Transform::from_rotate(25.0));
             self.px.fill_rect(r, &paint, t, Some(&mask));
         }
     }
@@ -392,7 +404,8 @@ impl Canvas<'_> {
         let t = self.at();
         self.shadow(path, (0, 0, 0), 0.18, 9.0, 5.0, t);
         self.fill(path, &solid(self.p.surface, 0.97), t);
-        self.px.stroke_path(path, &solid(self.p.ink, 0.10), &stroke_of(0.7), t, None);
+        self.px
+            .stroke_path(path, &solid(self.p.ink, 0.10), &stroke_of(0.7), t, None);
     }
 
     /// The pill under him, and where its buttons are (screen points).
@@ -408,13 +421,23 @@ impl Canvas<'_> {
             let secs = format!("{}", left.ceil() as i64);
             let wait = format!("in {secs} s");
             let summary = crate::buddy::fit(&c.summary, 48);
-            let (sw, ww) = (self.text_width(true, 12.0, &summary), self.text_width(false, 12.0, &wait));
-            let (cw, nw) = (self.text_width(true, 12.0, "Cancel") + 18.0, self.text_width(true, 12.0, "Now") + 18.0);
+            let (sw, ww) = (
+                self.text_width(true, 12.0, &summary),
+                self.text_width(false, 12.0, &wait),
+            );
+            let (cw, nw) = (
+                self.text_width(true, 12.0, "Cancel") + 18.0,
+                self.text_width(true, 12.0, "Now") + 18.0,
+            );
             let w = 6.0 + 22.0 + 8.0 + sw + 8.0 + ww + 8.0 + 0.5 + 8.0 + cw + 8.0 + nw + 6.0;
             let (x, y, h) = (centre.0 - w / 2.0, centre.1 - 17.0, 34.0);
             self.surface(&round_rect(x as f32, y as f32, w as f32, h as f32, 17.0)?);
             let ring = (x + 17.0, centre.1);
-            let faint = if c.hovering() { solid(p.hold, 0.2) } else { solid(p.ink, 0.12) };
+            let faint = if c.hovering() {
+                solid(p.hold, 0.2)
+            } else {
+                solid(p.ink, 0.12)
+            };
             self.circle(ring, 11.0, &faint, Some(2.2), t);
             self.arc(ring, 11.0, left / c.total, p.hold, t);
             let nx = ring.0 - self.text_width(true, 11.0, &secs) / 2.0;
@@ -508,12 +531,21 @@ impl Canvas<'_> {
             return;
         }
         let all = self.wrap(&bubble.text, 13.5, 216.0, 4);
-        let w = all.iter().map(|l| self.text_width(false, 13.5, l)).fold(0.0, f64::max).max(12.0) + 24.0;
+        let w = all
+            .iter()
+            .map(|l| self.text_width(false, 13.5, l))
+            .fold(0.0, f64::max)
+            .max(12.0)
+            + 24.0;
         let h = all.len() as f64 * 17.0 + 18.0;
         let c = (b.pose.tip.0 + 13.0, b.pose.tip.1 + 13.0 - 4.0 * (1.0 - a));
         let x = if flip { c.0 - 24.0 - w } else { c.0 + 24.0 };
         let y = c.1 - h / 2.0;
-        let (edge, tip, inner) = if flip { (x + w - 1.0, c.0 - 16.0, x + w + 2.0) } else { (x + 1.0, c.0 + 16.0, x - 2.0) };
+        let (edge, tip, inner) = if flip {
+            (x + w - 1.0, c.0 - 16.0, x + w + 2.0)
+        } else {
+            (x + 1.0, c.0 + 16.0, x - 2.0)
+        };
         let mut pb = PathBuilder::new();
         let body = round_rect(x as f32, y as f32, w as f32, h as f32, 14.0);
         let edge = if flip { edge - 2.0 } else { edge + 2.0 };
@@ -541,7 +573,11 @@ impl Canvas<'_> {
         let mut out = vec![String::new()];
         for word in text.split_whitespace() {
             let line = out.last().cloned().unwrap_or_default();
-            let next = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            let next = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
             if self.text_width(false, size, &next) <= width || line.is_empty() {
                 *out.last_mut().expect("one line") = next;
             } else if out.len() == max {
@@ -561,7 +597,9 @@ impl Canvas<'_> {
             let paint = solid(self.p.canopy, a);
             match &i.shape {
                 Shape::Circle([x, y, w, h]) => {
-                    if let Some(p) = Rect::from_xywh(*x as f32, *y as f32, *w as f32, *h as f32).and_then(PathBuilder::from_oval) {
+                    if let Some(p) =
+                        Rect::from_xywh(*x as f32, *y as f32, *w as f32, *h as f32).and_then(PathBuilder::from_oval)
+                    {
                         self.px.stroke_path(&p, &paint, &stroke_of(3.0), t, None);
                     }
                 }
@@ -583,7 +621,12 @@ impl Canvas<'_> {
                         self.px.stroke_path(&p, &paint, &stroke_of(3.0), t, None);
                     }
                     if head {
-                        let side = |d: f64| ((to.0 - (angle + d).cos() * 14.0) as f32, (to.1 - (angle + d).sin() * 14.0) as f32);
+                        let side = |d: f64| {
+                            (
+                                (to.0 - (angle + d).cos() * 14.0) as f32,
+                                (to.1 - (angle + d).sin() * 14.0) as f32,
+                            )
+                        };
                         let (l, r) = (side(-std::f64::consts::PI / 7.0), side(std::f64::consts::PI / 7.0));
                         let mut pb = PathBuilder::new();
                         pb.move_to(to.0 as f32, to.1 as f32);
@@ -605,6 +648,77 @@ impl Canvas<'_> {
             }
         }
     }
+}
+
+/// The Drop alone, filling `size` pixels: tray, window and shortcut icon.
+pub fn mark(size: u32) -> Option<Pixmap> {
+    let mut px = Pixmap::new(size, size)?;
+    let t = Transform::from_scale(size as f32 / 25.0, size as f32 / 25.0).pre_translate(-1.0, -1.0);
+    let drop = drop_path();
+    let shader = LinearGradient::new(
+        Point::from_xy(3.0, 3.0),
+        Point::from_xy(25.0, 25.0),
+        vec![
+            GradientStop::new(0.0, color(LIGHT.canopy_hi, 1.0)),
+            GradientStop::new(0.5, color(LIGHT.canopy, 1.0)),
+            GradientStop::new(1.0, color(LIGHT.canopy_deep, 1.0)),
+        ],
+        SpreadMode::Pad,
+        Transform::identity(),
+    )?;
+    let paint = Paint {
+        shader,
+        ..Paint::default()
+    };
+    px.fill_path(&drop, &paint, FillRule::Winding, t, None);
+    px.stroke_path(&drop, &solid((255, 255, 255), 1.0), &stroke_of(1.6), t, None);
+    Some(px)
+}
+
+/// An .ico file with the usual sizes, each as PNG.
+pub fn ico() -> Vec<u8> {
+    let pictures: Vec<(u32, Vec<u8>)> = [16, 24, 32, 48, 64, 256]
+        .into_iter()
+        .filter_map(|n| Some((n, mark(n)?.encode_png().ok()?)))
+        .collect();
+    let mut out = vec![0, 0, 1, 0, pictures.len() as u8, 0];
+    let mut at = 6 + 16 * pictures.len();
+    for (n, png) in &pictures {
+        let side = if *n == 256 { 0 } else { *n as u8 };
+        out.extend([side, side, 0, 0, 1, 0, 32, 0]);
+        out.extend((png.len() as u32).to_le_bytes());
+        out.extend((at as u32).to_le_bytes());
+        at += png.len();
+    }
+    for (_, png) in pictures {
+        out.extend(png);
+    }
+    out
+}
+
+/// The screen area the Guide drawings need, as `[x, y, w, h]`.
+pub fn ink_bounds(b: &Buddy) -> [f64; 4] {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    let mut add = |x: f64, y: f64, rx: f64| {
+        x0 = x0.min(x - rx);
+        y0 = y0.min(y - 16.0);
+        x1 = x1.max(x + rx);
+        y1 = y1.max(y + 40.0);
+    };
+    for i in &b.ink {
+        match &i.shape {
+            Shape::Circle(r) | Shape::Rect(r) => {
+                add(r[0], r[1], 6.0);
+                add(r[0] + r[2], r[1] + r[3], 6.0);
+            }
+            Shape::Arrow(a, z) | Shape::Line(a, z) => {
+                add(a.0, a.1, 16.0);
+                add(z.0, z.1, 16.0);
+            }
+            Shape::Text(p, t) => add(p.0, p.1, 20.0 + t.chars().count() as f64 * 6.0),
+        }
+    }
+    [x0.floor(), y0.floor(), (x1 - x0).ceil(), (y1 - y0).ceil()]
 }
 
 /// Where the pill and its buttons are on the screen, `[x, y, w, h]`.
@@ -652,7 +766,11 @@ pub fn bounds(b: &Buddy, flip: bool) -> [f64; 4] {
         add(p.0, p.1, 26.0);
     }
     if b.has_pill() {
-        let half = if b.confirm.is_some() { 300.0 } else { 40.0 + b.label.chars().count() as f64 * 5.0 };
+        let half = if b.confirm.is_some() {
+            300.0
+        } else {
+            40.0 + b.label.chars().count() as f64 * 5.0
+        };
         add(tip.0 + 13.0 - half, tip.1 + 50.0, 40.0);
         add(tip.0 + 13.0 + half, tip.1 + 50.0, 40.0);
     }

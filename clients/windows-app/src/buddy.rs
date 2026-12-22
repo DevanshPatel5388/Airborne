@@ -336,7 +336,11 @@ impl Buddy {
         if !yes {
             self.cancel_preview(now);
         }
-        let (s, word) = if yes { (State::Working, "Working") } else { (State::Idle, "") };
+        let (s, word) = if yes {
+            (State::Working, "Working")
+        } else {
+            (State::Idle, "")
+        };
         self.set(s, word, now);
         Some(Act::Answer(c.id, yes))
     }
@@ -431,7 +435,11 @@ impl Buddy {
     }
 
     pub fn advance(&mut self, pointer: Pt, now: f64) -> Option<Act> {
-        let dt = if self.last == 0.0 { 1.0 / 60.0 } else { (now - self.last).clamp(0.0, 0.05) };
+        let dt = if self.last == 0.0 {
+            1.0 / 60.0
+        } else {
+            (now - self.last).clamp(0.0, 0.05)
+        };
         self.last = now;
         let tau = if self.raw_mic > self.mic { 0.04 } else { 0.18 };
         self.mic += (self.raw_mic - self.mic) * (1.0 - (-dt / tau).exp());
@@ -552,11 +560,18 @@ mod tests {
         assert_eq!(b.answer(true, 1.6), Some(Act::Answer("q1".into(), true)));
         b.ask("q2", "Press Send", 3.0, 2.0);
         b.hover(true, 3.0);
-        assert_eq!(b.advance((0.0, 0.0), 9.0), None, "the clock stands still under the pointer");
+        assert_eq!(
+            b.advance((0.0, 0.0), 9.0),
+            None,
+            "the clock stands still under the pointer"
+        );
         b.hover(false, 9.0);
         assert_eq!(b.advance((0.0, 0.0), 11.5), Some(Act::Answer("q2".into(), false)));
         b.ask("q3", "Press Send", 9.0, 12.0);
-        assert_eq!(b.set_label("Listening", None, 12.1), Some(Act::Answer("q3".into(), false)));
+        assert_eq!(
+            b.set_label("Listening", None, 12.1),
+            Some(Act::Answer("q3".into(), false))
+        );
     }
 
     #[test]
@@ -581,7 +596,10 @@ mod tests {
 
     #[test]
     fn long_words_are_never_cut() {
-        assert_eq!(fit("The model is busy or out of quota today, sorry", 30), "The model is busy or out of…");
+        assert_eq!(
+            fit("The model is busy or out of quota today, sorry", 30),
+            "The model is busy or out of…"
+        );
         assert_eq!(fit("short", 40), "short");
     }
 }

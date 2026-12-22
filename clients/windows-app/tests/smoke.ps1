@@ -1,0 +1,125 @@
+# The built app on a real Windows desktop, used like a person would: type a
+# request, read the answer, open every window, pause, quit. Pictures of each
+# step go to -Out. The model is the scripted Demo one: no key, no network.
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out)
+$ErrorActionPreference = "Stop"
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+Add-Type @"
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class W {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte s, uint f, UIntPtr e);
+  public static void Keys(params byte[] k) { foreach (var v in k) { keybd_event(v,0,0,UIntPtr.Zero); System.Threading.Thread.Sleep(30);} System.Threading.Thread.Sleep(60); Array.Reverse(k); foreach (var v in k) keybd_event(v,0,2,UIntPtr.Zero); }
+}
+"@
+[W]::SetProcessDPIAware() | Out-Null
+$script:Bad = @()
+function Check($ok, $what) { if ($ok) { Write-Host "ok    $what" } else { Write-Host "FAIL  $what"; $script:Bad += $what } }
+function Shot($name) {
+  $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  $p = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+  $p.Save("$Out\$name.png"); $g.Dispose(); return $p
+}
+function Until($what, $seconds, $test) {
+  $t = Get-Date
+  while (((Get-Date) - $t).TotalSeconds -lt $seconds) { if (& $test) { Check $true "$what ($([int]((Get-Date) - $t).TotalMilliseconds) ms)"; return $true }; Start-Sleep -Milliseconds 50 }
+  Check $false $what; return $false
+}
+function Seen($title) { $h = [W]::FindWindowW("AirborneWindow", $title); return ($h -ne [IntPtr]::Zero) -and [W]::IsWindowVisible($h) }
+function Button($title, $name) {
+  $h = [W]::FindWindowW("AirborneWindow", $title)
+  for ($i = 0; $i -lt 40; $i++) {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+    $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name
+    $e = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+    if ($e) { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return $true }
+    Start-Sleep -Milliseconds 100
+  }
+  Check $false "button '$name' in '$title'"; return $false
+}
+function Tasks { $f = "$Data\history.json"; if (Test-Path $f) { try { return @(Get-Content $f -Raw | ConvertFrom-Json) } catch { return @() } }; return @() }
+function Start-App($settings) {
+  $script:Data = Join-Path $env:TEMP ("airborne-smoke-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
+  New-Item -ItemType Directory $Data | Out-Null
+  if ($settings) { $settings | ConvertTo-Json | Set-Content "$Data\settings.json" -Encoding ascii }
+  $env:AIRBORNE_APP_DATA = $Data
+  $script:App = Start-Process $Exe -PassThru
+}
+function Stop-App {
+  $brains = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($App.Id)" | Where-Object { $_.Name -like "python*" })
+  [W]::PostMessageW([W]::FindWindowW("AirborneMain", "Airborne"), 0x10, 0, 0) | Out-Null
+  Check $App.WaitForExit(15000) "the app quits"
+  Start-Sleep -Milliseconds 500
+  Check (-not ($brains | Where-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue })) "its brain is gone too ($($brains.Count) was running)"
+}
+# Something ordinary to look at and to work in.
+Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host "window: $($_.ProcessName) '$($_.MainWindowTitle)'" }
+Start-Process notepad; Start-Sleep 3
+[W]::SetCursorPos(300, 260) | Out-Null
+
+Write-Host "`n== The panel and tasks"
+$base = @{ onboarded = $true; accepted = @(); let_model_see = $true; mode = "dry-run" }
+Start-App $base
+$null = Until "the panel opens" 30 { Seen "Airborne" }
+$null = Until "the brain answers" 60 { @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -ge 8765 -and $_.LocalPort -lt 8785 }).Count -gt 0 }
+Start-Sleep 2; (Shot "01-panel").Dispose()
+for ($n = 1; $n -le 3; $n++) {
+  if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1 }
+  [System.Windows.Forms.SendKeys]::SendWait("search for Jev{ENTER}")
+  Start-Sleep -Milliseconds 700; (Shot "02-task-$n-a").Dispose()
+  Start-Sleep -Milliseconds 900; (Shot "02-task-$n-b").Dispose()
+  $null = Until "task $n ends as done" 60 { $t = Tasks; $t.Count -ge $n -and $t[0].state -eq "done" }
+}
+Start-Sleep 1; (Shot "03-after").Dispose()
+$t = Tasks
+Check ($t.Count -gt 0 -and $t[0].steps.Count -gt 0) "steps are recorded: $(@($t[0].steps | ForEach-Object text) -join ', ')"
+if ($t.Count) { Write-Host ("notes: " + (@($t[0].notes) -join " | ")) }
+if (Button "Airborne" "Settings") {
+  $null = Until "Settings opens" 15 { Seen "Airborne Settings" }
+  Start-Sleep 1; (Shot "04-settings").Dispose()
+  foreach ($p in "Voice", "Models", "Shortcuts") { $null = Button "Airborne Settings" $p; Start-Sleep -Milliseconds 400; (Shot "04-settings-$p").Dispose() }
+}
+[W]::Keys(0x11, 0x10, 0x20)
+$null = Until "Ctrl+Shift+Space opens the panel" 5 { Seen "Airborne" }
+$null = Button "Airborne" "History"
+$null = Until "History opens" 15 { Seen "Airborne History" }
+Start-Sleep 1; (Shot "05-history").Dispose()
+[W]::Keys(0x11, 0x12, 0x50); Start-Sleep -Milliseconds 600
+(Shot "06-paused").Dispose()
+$null = [W]::Keys(0x11, 0x12, 0x50)
+# Idle cost: nothing runs, Keshav rests beside the pointer.
+Start-Sleep 5
+$App.Refresh(); $a = $App.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $App.Refresh()
+$cpu = ($App.TotalProcessorTime.TotalMilliseconds - $a) / 100
+Write-Host ("idle: {0:n1} % of one core, {1:n0} MB (app)" -f $cpu, ($App.WorkingSet64 / 1MB))
+Check ($cpu -lt 6) "idle use stays low"
+Stop-App
+
+Write-Host "`n== Hidden from pictures of the screen"
+Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $false; mode = "dry-run" })
+$null = Until "the panel opens" 30 { Seen "Airborne" }
+Start-Sleep 3
+$p = Shot "07-hidden"
+$a = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$blue = 0
+for ($x = $a.Right - 370; $x -lt $a.Right - 14; $x += 3) { for ($y = $a.Bottom - 420; $y -lt $a.Bottom - 14; $y += 3) { $c = $p.GetPixel($x, $y); if ($c.B -gt 200 -and $c.R -lt 100 -and $c.G -lt 150) { $blue++ } } }
+$p.Dispose()
+Check ($blue -eq 0) "the panel is not in a picture of the screen ($blue blue points)"
+Stop-App
+
+Write-Host "`n== First start"
+Start-App $null
+$null = Until "setup opens" 30 { Seen "Welcome to Airborne" }
+Start-Sleep 2; (Shot "08-setup").Dispose()
+Check (-not (@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($App.Id)" | Where-Object { $_.Name -like "python*" }).Count)) "no brain runs before setup is done"
+Stop-App
+if ($Bad.Count) { throw "$($Bad.Count) checks failed: $($Bad -join '; ')" }
+Write-Host "`nAll checks passed."
