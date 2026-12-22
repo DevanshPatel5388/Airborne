@@ -1,3 +1,5 @@
+Airborne cannot see whether a Google project has billing turned on. While `free_only` is on, only free providers are used. Pricing: https://ai.google.dev/gemini-api/docs/pricing
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/airborne-logo-dark.png">

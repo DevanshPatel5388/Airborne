@@ -920,6 +920,10 @@ async def _run_async(args, cfg: Config) -> int:
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"airborne {__version__} | mode={mode} | session {tele.session_id}")
 
+    from .privacy.free import require_free
+
+    require_free(cfg.provider, cfg)
+    require_free(cfg.decider, cfg)
     provider = get_provider(cfg.provider, cfg)
     for note in cfg.kept_local:
         out(f"note: {note}")
@@ -1818,6 +1822,12 @@ def cmd_serve(args):
     print(interpreter_line(), flush=True)
     if cfg.provider_note:
         print(f"note: {cfg.provider_note}", flush=True)
+    if getattr(cfg, "free_only", False):
+        print(
+            "note: free_only is on. Airborne cannot see whether a Google project has billing turned on. "
+            "See https://ai.google.dev/gemini-api/docs/pricing",
+            flush=True,
+        )
     for note in serve_notes(cfg):
         print(f"note: {note}", flush=True)
     if os.environ.get("AIRBORNE_EXIT_WITH_APP") == "1":
