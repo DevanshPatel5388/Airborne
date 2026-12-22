@@ -39,7 +39,7 @@ function Button($title, $name) {
   $h = [W]::FindWindowW("AirborneWindow", $title)
   for ($i = 0; $i -lt 40; $i++) {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
-    $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name
+    $c = New-Object System.Windows.Automation.AndCondition (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name), (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Button))
     $e = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
     if ($e) { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return $true }
     Start-Sleep -Milliseconds 100

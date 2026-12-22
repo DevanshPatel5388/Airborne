@@ -396,6 +396,7 @@ fn run() -> Result<(), String> {
     };
     shell.devices();
     shell.hide_from_capture();
+    shell.follow_front();
     shell.tray(NIM_ADD);
     shell.hotkeys();
     if !shell.app.settings.onboarded {
@@ -684,6 +685,8 @@ impl Shell {
             w.state(&state);
             w.show(extra);
         }
+        self.ink.raise();
+        self.keshav.raise(); // he stays above the panel
         Ok(())
     }
 
@@ -984,7 +987,19 @@ impl Shell {
 
     fn follow_front(&mut self) {
         // SAFETY: plain queries.
-        let h = unsafe { GetForegroundWindow() };
+        let (h, known) = unsafe {
+            let known = probe::hwnd(self.front.load(Ordering::SeqCst));
+            (GetForegroundWindow(), IsWindow(Some(known)).as_bool())
+        };
+        if !known {
+            // Nothing seen yet (Airborne opened on its own panel), or that
+            // app has closed: the topmost app window is the one they mean.
+            let own = std::process::id();
+            let top = probe::raw_windows().into_iter().find(|w| {
+                w.on_screen() && w.pid != own && !winlist::is_shell_window(&w.class) && !probe::title(w.hwnd).is_empty()
+            });
+            self.front.store(top.map_or(0, |w| w.hwnd), Ordering::SeqCst);
+        }
         if h.0.is_null() || probe::pid_of(h) == std::process::id() || winlist::is_shell_window(&probe::class_name(h)) {
             return;
         }
