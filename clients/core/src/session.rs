@@ -18,7 +18,7 @@ use crate::owner;
 use crate::plan::{self, Mapping, PlannedEvent};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
-use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
+use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent, UserEventKind};
 use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
@@ -156,7 +156,17 @@ pub struct Client<T: Transport> {
     pub results: Vec<CommandResult>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
+    /// The confirmation the app is showing (ConfirmPolicy::Window).
+    asking: Option<String>,
+    /// Sees every event the brain sends, after the session acted on it (the
+    /// app's window follows the task with it).
+    pub tap: Option<Tap>,
+    /// The agent's voice, PCM16 24 kHz mono (Live). Kept only while `tap` is set.
+    pub voice: Vec<Vec<u8>>,
+    audio_seq: u32,
 }
+
+pub type Tap = Box<dyn FnMut(&str)>;
 
 impl<T: Transport> Client<T> {
     pub fn new(cfg: ClientConfig, t: T, b: Backends) -> Self {
@@ -186,6 +196,10 @@ impl<T: Transport> Client<T> {
             labels: Vec::new(),
             results: Vec::new(),
             refusals: Vec::new(),
+            asking: None,
+            tap: None,
+            voice: Vec::new(),
+            audio_seq: 0,
         }
     }
 
@@ -293,6 +307,76 @@ impl<T: Transport> Client<T> {
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }
+
+    /// Any other client event of the protocol (`ev`).
+    pub fn send_event(&mut self, kind: &str, data: &Value) -> Result<(), String> {
+        self.send(kind, data)
+    }
+
+    /// Microphone audio: PCM16 24 kHz mono.
+    pub fn send_audio(&mut self, pcm: &[u8]) -> Result<(), String> {
+        self.audio_seq += 1;
+        let frame = media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, pcm);
+        self.t.send_binary(frame)
+    }
+
+    /// The user's answer to a `ConfirmPolicy::Window` question. Counts once,
+    /// for the question that is open, and never after a stop.
+    pub fn answer(&mut self, confirm_id: &str, approved: bool) -> Result<bool, String> {
+        if self.asking.as_deref() != Some(confirm_id) {
+            return Ok(false);
+        }
+        self.asking = None;
+        let approved = approved && !self.stopped;
+        self.log.push(format!("confirm {approved}: answered in the app"));
+        self.send(
+            ev::CONFIRM_REPLY,
+            &ConfirmReply {
+                confirm_id: confirm_id.into(),
+                approved,
+            },
+        )?;
+        Ok(true)
+    }
+
+    /// Between tasks the app gives the screen and input back but keeps the
+    /// conversation: real backends are swapped for idle ones, and new ones
+    /// come with the next task. Old frames never map a new click.
+    pub fn set_backends(&mut self, b: Backends) {
+        self.release_input();
+        self.b = b;
+        self.frames.clear();
+        self.queue.clear();
+        self.wake = None;
+        self.held = 0;
+        self.guard = FrameGuard::new(&self.cfg.scope);
+    }
+
+    /// The app's Stop button: the same as Esc twice.
+    pub fn stop(&mut self) -> Result<(), String> {
+        for t in [0.0, 0.1] {
+            self.on_user_event(UserEvent {
+                kind: UserEventKind::KeyDown { escape: true },
+                tag: 0,
+                t: f64::MAX / 4.0 + t,
+            })?;
+        }
+        if !self.stopped {
+            self.stopped = true;
+            self.queue.clear();
+            self.release_input();
+        }
+        Ok(())
+    }
+
+    /// Where a point of frame `seq` (or of the newest) is on the screen.
+    pub fn on_screen(&self, seq: Option<u32>, x: i64, y: i64) -> Option<(f64, f64)> {
+        let (_, m) = match seq {
+            Some(n) => self.frames.iter().find(|(s, _)| *s == n)?,
+            None => self.frames.back()?,
+        };
+        m.to_global(x, y).ok()
     }
 
     /// Capture and send one frame if the scope allows it, then the target's
@@ -421,12 +505,23 @@ impl<T: Transport> Client<T> {
         let text = match self.t.recv(timeout)? {
             // Only when nothing has arrived: a stop already sent comes first.
             None => return self.run_queue().map(|_| None),
-            Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
+            Some(Incoming::Binary(b)) => {
+                if self.tap.is_some()
+                    && let Ok((MediaKind::VoiceOut, _, _, pcm)) = media::decode(&b)
+                {
+                    self.voice.push(pcm.to_vec());
+                }
+                return Ok(None);
+            }
             Some(Incoming::Closed) => return Err(closed(self.t.close_reason())),
             Some(Incoming::Text(t)) => t,
         };
         let event = BrainEvent::parse(&text)?;
-        self.handle(&event)?;
+        let done = self.handle(&event);
+        if let Some(tap) = &mut self.tap {
+            tap(&text);
+        }
+        done?;
         Ok(Some(event))
     }
 
@@ -450,8 +545,13 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
+                if self.cfg.confirm == ConfirmPolicy::Window && !self.stopped {
+                    self.asking = Some(r.confirm_id.clone());
+                    return Ok(());
+                }
                 let approved = !self.stopped
                     && match self.cfg.confirm {
+                        ConfirmPolicy::Window => false,
                         ConfirmPolicy::Approve => true,
                         ConfirmPolicy::Deny => false,
                         ConfirmPolicy::Ask => ask_confirm(&r.summary),

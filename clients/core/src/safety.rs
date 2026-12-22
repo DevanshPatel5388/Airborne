@@ -134,6 +134,9 @@ pub enum ConfirmPolicy {
     Approve,
     /// Ask in the terminal. Anything other than yes denies.
     Ask,
+    /// The app shows it and answers later with `Client::answer`. The brain
+    /// takes no answer within its countdown as a no.
+    Window,
 }
 
 /// May a command with `cmd_mode` run in a session in `session_mode`?

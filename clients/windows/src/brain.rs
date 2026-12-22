@@ -58,9 +58,24 @@ pub fn command(python: &Path, addr: SocketAddr, token: &str) -> Command {
     cmd
 }
 
+/// The Python of a source checkout `scripts\windows-start.ps1` prepared, for
+/// a client built in it: `<repo>\clients\target\release\X.exe` ->
+/// `<repo>\.venv\Scripts\python.exe`.
+pub fn checkout_python(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors()
+        .find(|d| d.join("src").join("airborne").is_dir() && d.join("clients").is_dir())
+        .map(|d| d.join(".venv").join("Scripts").join("python.exe"))
+        .filter(|p| p.is_file())
+}
+
 /// Whether something accepts connections at `addr`.
 pub fn listening(addr: SocketAddr) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+}
+
+/// [`listening`] for a brain URL; false when it is not a loopback one.
+pub fn listening_url(url: &str) -> bool {
+    airborne_client_core::transport::loopback_addr(url).is_ok_and(listening)
 }
 
 /// A brain this client started. Dropping it stops the brain.

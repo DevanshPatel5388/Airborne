@@ -1,0 +1,59 @@
+[package]
+name = "airborne-app"
+description = "Airborne for Windows: the Mac app's panel, settings, setup, history and companion on Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "airborne_app"
+
+[[bin]]
+name = "Airborne"
+path = "src/main.rs"
+
+[dependencies]
+airborne-client-core.workspace = true
+airborne-windows.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The companion is drawn in software (tiny-skia) into a small layered window:
+# no GPU and no web view for something that is always on screen. ab_glyph
+# draws its label with the system's own Segoe UI.
+tiny-skia = "=0.12.0"
+ab_glyph = "=0.2.33"
+
+# The windows (panel, settings, setup, history) are pages in WebView2, which
+# is part of Windows 11. Same `windows` crate as the client.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "=0.39.1"
+windows-core = "=0.62.2"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "=0.62.2"
+features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Storage_Streams",
+    "Web_Http",
+    "Web_Http_Headers",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Media",
+    "Win32_Media_Audio",
+    "Win32_Media_Speech",
+    "Win32_Security_Credentials",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
