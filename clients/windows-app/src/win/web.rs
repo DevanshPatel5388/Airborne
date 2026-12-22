@@ -16,9 +16,11 @@ use webview2_com::{
 };
 use windows::Win32::Foundation::{E_POINTER, HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
     DwmSetWindowAttribute,
 };
+use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetClientRect, HWND_TOPMOST, IsIconic, IsWindowVisible, SW_HIDE, SW_RESTORE,
@@ -83,12 +85,21 @@ pub struct Web {
     sent: String,
     /// The page's own `hello`: it can take state.
     pub ready: bool,
+    /// Windows blurs behind it.
+    pub glass: bool,
 }
 
 const FRAME: u32 = WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_CLIPCHILDREN.0;
 
 impl Web {
-    pub fn new(env: &Env, name: &'static str, dark: bool, hidden: bool, icon: isize) -> Result<Web, String> {
+    pub fn new(
+        env: &Env,
+        name: &'static str,
+        dark: bool,
+        glass: bool,
+        hidden: bool,
+        icon: isize,
+    ) -> Result<Web, String> {
         let (_, title, w, h) = *pages::WINDOWS.iter().find(|w| w.0 == name).ok_or("no such window")?;
         let panel = name == "panel";
         let (style, ex) = if panel {
@@ -208,8 +219,9 @@ impl Web {
                 size: (w, h),
                 sent: String::new(),
                 ready: false,
+                glass: false,
             };
-            me.theme(dark);
+            me.glass = me.theme(dark, glass);
             me.hidden(hidden);
             me.place();
             let nonce = airborne_client_core::owner::random_hex()?;
@@ -283,25 +295,45 @@ impl Web {
         }
     }
 
-    pub fn theme(&self, dark: bool) {
-        // COLORREF is 0x00BBGGRR: the pages' own surface colour.
-        let (on, caption) = (dark as u32, if dark { 0x0026_1F1Du32 } else { 0x00FF_FFFF });
+    /// Colours for light or dark, and Windows 11's acrylic behind the page
+    /// when `glass`. Returns whether Windows took it (Windows 10 does not):
+    /// if not, the page paints its own solid surface.
+    pub fn theme(&self, dark: bool, glass: bool) -> bool {
+        let on = dark as u32;
         let round = DWMWCP_ROUND.0;
         // SAFETY: each attribute gets a value of its documented size.
         unsafe {
-            let set = |a, v: *const c_void| drop(DwmSetWindowAttribute(self.hwnd, a, v, 4));
+            let set = |a, v: *const c_void| DwmSetWindowAttribute(self.hwnd, a, v, 4).is_ok();
             set(DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const u32 as _);
-            set(DWMWA_CAPTION_COLOR, &caption as *const u32 as _);
             set(DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const i32 as _);
+            let kind = if glass { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_NONE }.0;
+            let taken = set(DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const i32 as _) && glass;
+            let edge = if taken { -1 } else { 0 };
+            let margins = MARGINS {
+                cxLeftWidth: edge,
+                cxRightWidth: edge,
+                cyTopHeight: edge,
+                cyBottomHeight: edge,
+            };
+            let taken = DwmExtendFrameIntoClientArea(self.hwnd, &margins).is_ok() && taken;
+            // COLORREF is 0x00BBGGRR: the page's own surface. On glass the
+            // title bar is part of it.
+            let caption = match (taken, dark) {
+                (true, _) => DWMWA_COLOR_DEFAULT,
+                (_, true) => 0x002C_1A13,
+                _ => 0x00FE_F8F5,
+            };
+            set(DWMWA_CAPTION_COLOR, &caption as *const u32 as _);
             if let Ok(c) = self.control.cast::<ICoreWebView2Controller2>() {
-                let v = if dark { [0x1D, 0x1F, 0x26] } else { [255; 3] };
+                let v = if dark { [0x13, 0x1A, 0x2C] } else { [0xF5, 0xF8, 0xFE] };
                 let _ = c.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                    A: 255,
+                    A: if taken { 0 } else { 255 },
                     R: v[0],
                     G: v[1],
                     B: v[2],
                 });
             }
+            taken
         }
     }
 

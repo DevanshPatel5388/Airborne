@@ -25,7 +25,8 @@ use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -304,6 +305,8 @@ fn run() -> Result<(), String> {
                 lpfnWndProc: Some(proc),
                 hInstance: instance(),
                 hIcon: icon,
+                // Black is see-through where the frame reaches into the window.
+                hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
                 hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
                 lpszClassName: name,
                 ..Default::default()
@@ -527,10 +530,7 @@ impl Shell {
                 self.do_all(vec![Act::Open(w)]);
             }
             Ev::Theme => {
-                self.app.dark = sys::dark();
-                for w in &self.webs {
-                    w.theme(self.app.dark);
-                }
+                self.look();
             }
             Ev::TrayLost => self.tray(NIM_ADD),
             Ev::Quit => self.quit = true,
@@ -571,11 +571,25 @@ impl Shell {
             let _ = self.open("settings", &json!({ "pane": pane }));
             return;
         }
+        let look = m["name"] == "glass";
         let private = matches!(m["name"].as_str(), Some("let_model_see" | "show_buddy"));
         self.do_all(acts);
         if private {
             self.hide_from_capture();
         }
+        if look {
+            self.look();
+        }
+    }
+
+    /// Light or dark, glass or solid, as Windows and the settings say now.
+    fn look(&mut self) {
+        self.app.dark = sys::dark();
+        let want = self.app.settings.glass && sys::transparency();
+        for w in &mut self.webs {
+            w.glass = w.theme(self.app.dark, want);
+        }
+        self.app.glass = want && self.webs.first().is_none_or(|w| w.glass);
     }
 
     fn do_all(&mut self, acts: Vec<Act>) {
@@ -683,8 +697,10 @@ impl Shell {
             }
             let env = self.env.as_ref().ok_or("WebView2")?;
             let hidden = !self.app.settings.let_model_see;
-            self.webs
-                .push(Web::new(env, name, self.app.dark, hidden, self.icon.0 as isize)?);
+            let glass = self.app.settings.glass && sys::transparency();
+            let made = Web::new(env, name, self.app.dark, glass, hidden, self.icon.0 as isize)?;
+            self.app.glass = made.glass;
+            self.webs.push(made);
         }
         self.dirty = true;
         let state = self.app.view(self.now()).to_string();

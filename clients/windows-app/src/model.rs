@@ -57,6 +57,8 @@ pub struct App {
     pub mic_level: f64,
     pub shortcut_note: String,
     pub dark: bool,
+    /// Windows blurs behind our windows right now.
+    pub glass: bool,
     sent: String,
 }
 
@@ -660,7 +662,7 @@ impl App {
             })),
             "tasks": self.tasks, "memory": self.memory,
             "apps": self.apps, "mics": self.mics, "mic_access": self.mic_access, "mic_level": self.mic_level,
-            "dark": self.dark,
+            "dark": self.dark, "glass": self.glass,
             "version": env!("CARGO_PKG_VERSION"),
         })
     }

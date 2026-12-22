@@ -32,8 +32,8 @@ pub struct Palette {
 
 pub const LIGHT: Palette = Palette {
     canopy: (0x2F, 0x6B, 0xFF),
-    canopy_hi: (0x6F, 0x9D, 0xFF),
-    canopy_deep: (0x1D, 0x4F, 0xD8),
+    canopy_hi: (0x7F, 0xE3, 0xFF),
+    canopy_deep: (0x1A, 0x3C, 0xC0),
     shine: (0x22, 0xB8, 0xE6),
     hold: (0xF2, 0xA6, 0x00),
     hold_deep: (0xD4, 0x8A, 0x00),
@@ -45,8 +45,8 @@ pub const LIGHT: Palette = Palette {
 };
 pub const DARK: Palette = Palette {
     canopy: (0x4C, 0x82, 0xFF),
-    canopy_hi: (0x85, 0xAC, 0xFF),
-    canopy_deep: (0x2F, 0x63, 0xE6),
+    canopy_hi: (0x8C, 0xE8, 0xFF),
+    canopy_deep: (0x24, 0x4C, 0xDC),
     shine: (0x5F, 0xD0, 0xF5),
     hold: (0xFF, 0xBB, 0x2E),
     hold_deep: (0xE8, 0xA0, 0x10),
@@ -54,7 +54,7 @@ pub const DARK: Palette = Palette {
     landed: (0x38, 0xC9, 0x8B),
     ink: (0xF3, 0xF4, 0xF7),
     ink2: (0xA4, 0xA9, 0xB5),
-    surface: (0x20, 0x23, 0x2B),
+    surface: (0x14, 0x1C, 0x32),
 };
 
 /// Regular and semibold text faces.
@@ -95,6 +95,35 @@ pub struct Canvas<'a> {
     pub scale: f64,
     pub fonts: &'a Fonts,
     pub p: Palette,
+}
+
+/// How solid his label and bubble are. An overlay cannot blur what is behind
+/// it, so it stays solid enough to read over any text.
+const GLASS: f64 = 0.9;
+
+fn mix(a: Rgb, b: Rgb, k: f64) -> Rgb {
+    let m = |x: u8, y: u8| (f64::from(x) + (f64::from(y) - f64::from(x)) * k.clamp(0.0, 1.0)).round() as u8;
+    (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+}
+
+/// An even gradient between two points.
+fn across(from: (f32, f32), to: (f32, f32), stops: &[(Rgb, f64)]) -> Option<Paint<'static>> {
+    let last = (stops.len() - 1).max(1) as f32;
+    let shader = LinearGradient::new(
+        Point::from_xy(from.0, from.1),
+        Point::from_xy(to.0, to.1),
+        stops
+            .iter()
+            .enumerate()
+            .map(|(i, (c, a))| GradientStop::new(i as f32 / last, color(*c, *a)))
+            .collect(),
+        SpreadMode::Pad,
+        Transform::identity(),
+    )?;
+    Some(Paint {
+        shader,
+        ..Paint::default()
+    })
 }
 
 const DROP: f32 = 28.0;
@@ -275,7 +304,8 @@ impl Canvas<'_> {
     pub fn buddy(&mut self, b: &Buddy, now: f64) {
         let p = self.p;
         for (at, size, alpha) in &b.pose.trail {
-            let paint = solid(p.canopy, *alpha);
+            // Cyan where he is, blue where he was.
+            let paint = solid(mix(p.canopy, p.shine, alpha / 0.45), *alpha);
             self.circle(*at, size / 2.0, &paint, None, self.at());
         }
         if let Some((at, t0)) = b.ripple {
@@ -296,7 +326,7 @@ impl Canvas<'_> {
         let middle = (16.0, 16.0);
         if b.state == State::Listening {
             let lv = b.mic;
-            let paint = solid(p.canopy, 0.55);
+            let paint = solid(p.shine, 0.7);
             self.circle(middle, 11.0 * (1.0 + lv * 0.9), &paint, Some(1.6), t);
             let paint = solid(p.canopy, 0.22);
             self.circle(middle, 11.0 * (1.3 + lv * 1.3), &paint, Some(1.2), t);
@@ -403,9 +433,25 @@ impl Canvas<'_> {
     fn surface(&mut self, path: &Path) {
         let t = self.at();
         self.shadow(path, (0, 0, 0), 0.18, 9.0, 5.0, t);
-        self.fill(path, &solid(self.p.surface, 0.97), t);
-        self.px
-            .stroke_path(path, &solid(self.p.ink, 0.10), &stroke_of(0.7), t, None);
+        self.fill(path, &solid(self.p.surface, GLASS), t);
+        self.rim(path, 1.0, t);
+    }
+
+    /// The glass edge: the horizon's gradient, thin.
+    fn rim(&mut self, path: &Path, a: f64, t: Transform) {
+        let b = path.bounds();
+        let edge = across(
+            (b.left(), b.top()),
+            (b.right(), b.bottom()),
+            &[
+                (self.p.canopy_hi, 0.75 * a),
+                (self.p.canopy, 0.45 * a),
+                (self.p.shine, 0.65 * a),
+            ],
+        );
+        if let Some(edge) = edge {
+            self.px.stroke_path(path, &edge, &stroke_of(1.0), t, None);
+        }
     }
 
     /// The pill under him, and where its buttons are (screen points).
@@ -542,13 +588,12 @@ impl Canvas<'_> {
         let x = if flip { c.0 - 24.0 - w } else { c.0 + 24.0 };
         let y = c.1 - h / 2.0;
         let (edge, tip, inner) = if flip {
-            (x + w - 1.0, c.0 - 16.0, x + w + 2.0)
+            (x + w, c.0 - 16.0, x + w + 2.0)
         } else {
-            (x + 1.0, c.0 + 16.0, x - 2.0)
+            (x, c.0 + 16.0, x - 2.0)
         };
         let mut pb = PathBuilder::new();
         let body = round_rect(x as f32, y as f32, w as f32, h as f32, 14.0);
-        let edge = if flip { edge - 2.0 } else { edge + 2.0 };
         pb.move_to(edge as f32, c.1 as f32 - 5.0);
         pb.quad_to(inner as f32, c.1 as f32 - 1.0, tip as f32, c.1 as f32);
         pb.quad_to(inner as f32, c.1 as f32 + 1.0, edge as f32, c.1 as f32 + 5.0);
@@ -556,8 +601,9 @@ impl Canvas<'_> {
         if let (Some(tail), Some(body)) = (pb.finish(), body) {
             let t = self.at();
             self.shadow(&body, (0, 0, 0), 0.18 * a, 9.0, 5.0, t);
-            self.fill(&body, &solid(self.p.surface, a), t);
-            self.fill(&tail, &solid(self.p.surface, a), t);
+            self.fill(&body, &solid(self.p.surface, GLASS * a), t);
+            self.fill(&tail, &solid(self.p.surface, GLASS * a), t);
+            self.rim(&body, a, t);
         }
         let ink = if bubble.transcript { self.p.ink2 } else { self.p.ink };
         let mut left = shown.chars().count();

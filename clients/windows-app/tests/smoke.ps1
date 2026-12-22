@@ -176,6 +176,28 @@ $p.Dispose(); $before.Dispose()
 Check ($differs -lt $points / 100) "the panel is not in a picture of the screen ($differs of $points points differ)"
 Stop-App
 
+Write-Host "`n== Glass, light and dark"
+$look = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+Set-ItemProperty $look EnableTransparency 1 -Type DWord
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
+foreach ($dark in 0, 1) {
+  $n = if ($dark) { "dark" } else { "light" }
+  Set-ItemProperty $look AppsUseLightTheme (1 - $dark) -Type DWord
+  Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $true; mode = "dry-run" })
+  $null = Until "the panel opens ($n)" 30 { Seen "Airborne" }
+  Start-Sleep 3
+  Ask "search for Jev"; Start-Sleep -Milliseconds 1500
+  (Shot "12-panel-$n").Dispose()
+  $null = Button "Airborne" "Settings"
+  $null = Until "Settings opens" 15 { Seen "Airborne Settings" }
+  Start-Sleep 2; (Shot "12-settings-$n").Dispose()
+  $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text)
+  $text = @([System.Windows.Automation.AutomationElement]::FromHandle([W]::FindWindowW("AirborneWindow", "Airborne Settings")).FindAll([System.Windows.Automation.TreeScope]::Descendants, $c) | ForEach-Object { $_.Current.Name }) -join " "
+  Check ($text -match "shows softly through") "Windows accepted the glass ($n)"
+  Stop-App
+}
+Set-ItemProperty $look AppsUseLightTheme 1 -Type DWord
+
 Write-Host "`n== First start"
 Start-App (@{ let_model_see = $true })
 $null = Until "setup opens" 30 { Seen "Welcome to Airborne" }

@@ -87,21 +87,31 @@ pub fn reg_string(key: &str, name: &str) -> Option<String> {
     })
 }
 
-pub fn dark() -> bool {
-    let (mut v, mut size) = (1u32, 4u32);
+/// One of the user's choices in Settings > Personalization > Colors.
+fn personal(name: PCWSTR) -> Option<u32> {
+    let (mut v, mut size) = (0u32, 4u32);
     // SAFETY: a DWORD out parameter.
     let r = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            w!("AppsUseLightTheme"),
+            name,
             RRF_RT_REG_DWORD,
             None,
             Some(&mut v as *mut u32 as *mut c_void),
             Some(&mut size),
         )
     };
-    r.is_ok() && v == 0
+    r.is_ok().then_some(v)
+}
+
+pub fn dark() -> bool {
+    personal(w!("AppsUseLightTheme")) == Some(0)
+}
+
+/// "Transparency effects" is on (contrast themes turn it off too).
+pub fn transparency() -> bool {
+    personal(w!("EnableTransparency")) != Some(0)
 }
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");

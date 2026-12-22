@@ -111,6 +111,8 @@ pub struct Settings {
     /// slow | normal | fast
     pub pointer_speed: String,
     pub let_model_see: bool,
+    /// The desktop shows softly through the windows (Windows 11).
+    pub glass: bool,
     /// Speech to text: "off" or "gemini".
     pub speech: String,
     pub language: String,
@@ -143,6 +145,7 @@ impl Default for Settings {
             follow_cursor: true,
             pointer_speed: "normal".into(),
             let_model_see: false,
+            glass: true,
             speech: "off".into(),
             language: String::new(),
             microphone: String::new(),

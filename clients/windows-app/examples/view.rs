@@ -28,6 +28,7 @@ fn main() {
             let mut a = App::load(Store::default(), airborne_app::buddy::Buddy::new((0.0, 0.0), 0.0));
             a.brain = "ready";
             a.dark = dark;
+            a.glass = true;
             a.mics = vec!["Microphone Array (Realtek)".into()];
             a.apps = vec!["notepad".into(), "chrome".into()];
             a.mic_access = "allowed";
