@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input};
+use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input, Place};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -21,6 +21,9 @@ pub struct FakeCapture {
     /// The owner the next frames report (Private mode). None = full screen.
     pub owner: Option<TargetBinding>,
     pub grabs: Rc<RefCell<u32>>,
+    /// What `grab` fails with, and the places `protected` names.
+    pub fail: Rc<RefCell<Option<String>>>,
+    pub protected: Rc<RefCell<Vec<Place>>>,
 }
 
 impl FakeCapture {
@@ -36,6 +39,8 @@ impl FakeCapture {
             windows: Vec::new(),
             owner: None,
             grabs: Rc::new(RefCell::new(0)),
+            fail: Rc::default(),
+            protected: Rc::default(),
         }
     }
 }
@@ -63,6 +68,9 @@ impl Capture for FakeCapture {
     }
     fn grab(&mut self, _display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         *self.grabs.borrow_mut() += 1;
+        if let Some(why) = self.fail.borrow().clone() {
+            return Err(why);
+        }
         // The fixture stands in for whatever the plan allows; Private-mode
         // frames report the owner the test set.
         let owner = if plan.keep.is_some() { self.owner } else { None };
@@ -72,6 +80,9 @@ impl Capture for FakeCapture {
             height: FIXTURE_SIZE[1],
             owner,
         })
+    }
+    fn protected(&self, place: Place) -> bool {
+        self.protected.borrow().contains(&place)
     }
 }
 
@@ -177,6 +188,8 @@ impl ProcessProbe for FakeProbe {
 /// Handles to inspect the fakes after they are boxed into `Backends`.
 pub struct FakeHandles {
     pub grabs: Rc<RefCell<u32>>,
+    pub fail: Rc<RefCell<Option<String>>>,
+    pub protected: Rc<RefCell<Vec<Place>>>,
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub ax_reads: Rc<RefCell<Vec<TargetBinding>>>,
@@ -205,6 +218,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let input = FakeInput::default();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
+        fail: capture.fail.clone(),
+        protected: capture.protected.clone(),
         tree: ax.tree.clone(),
         acted: ax.acted.clone(),
         ax_reads: ax.reads.clone(),

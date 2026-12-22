@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use airborne_client_core::backend::{Capture, Frame};
+use airborne_client_core::backend::{Capture, Frame, Place};
 use airborne_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo};
 use airborne_client_core::protocol::DisplayInfo;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
@@ -35,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows::core::{BOOL, Interface};
 
 use super::jpeg::Jpeg;
+use super::mask::Masker;
 use super::probe;
 use crate::frame::{self, Bgra, Layer};
 use crate::winlist;
@@ -248,6 +249,8 @@ fn monitors() -> Vec<Monitor> {
 pub struct WinCapture {
     d3d: D3d,
     jpeg: Jpeg,
+    /// Blacks out private areas of every frame before `encode`.
+    mask: Masker,
     monitors: Vec<Monitor>,
     /// Open streams: monitors keyed by -(display id), windows by HWND.
     streams: HashMap<isize, Stream>,
@@ -274,6 +277,7 @@ impl WinCapture {
         Ok(WinCapture {
             d3d: D3d::new()?,
             jpeg: Jpeg::new()?,
+            mask: Masker::new()?,
             monitors,
             streams: HashMap::new(),
             target,
@@ -389,20 +393,16 @@ impl Capture for WinCapture {
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
+            let before = self.mask.look(None);
             let (img, rect) = self.monitor_stream(display)?;
-            let mut img = img.clone();
-            let boxes = super::mask::boxes_for(
-                [rect[0], rect[1]],
-                img.width,
-                img.height,
-            )?;
-            airborne_client_core::mask::paint_black(img.width, img.height, &mut img.data, &boxes);
-            let img = frame::crop(&img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            let mut img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            self.mask.apply(&mut img, plan.region, None, &before)?;
             return self.encode(img, None);
         };
         // Private mode: only the bound instance's own windows, each from its
         // own capture item. Anything missing fails closed.
         let target = self.target.ok_or("capture: Private mode without a bound target")?;
+        let before = self.mask.look(Some(target));
         let windows = probe::windows();
         let order = winlist::paint_order(&windows, target);
         let mut wanted: Vec<(isize, [f64; 4], [f64; 4])> = Vec::new();
@@ -449,12 +449,11 @@ impl Capture for WinCapture {
             })
             .collect();
         let mut img = frame::composite(plan.region, &layers);
-        let boxes = super::mask::boxes_for(
-            [plan.region[0] as i32, plan.region[1] as i32],
-            img.width,
-            img.height,
-        )?;
-        airborne_client_core::mask::paint_black(img.width, img.height, &mut img.data, &boxes);
+        self.mask.apply(&mut img, plan.region, Some(target), &before)?;
         self.encode(img, Some(target))
+    }
+
+    fn protected(&self, place: Place) -> bool {
+        self.mask.protected(place)
     }
 }

@@ -482,6 +482,7 @@ version = "0.3.0"
 dependencies = [
  "airborne-protocol",
  "getrandom",
+ "regex",
  "serde",
  "serde_json",
  "tungstenite",

@@ -3,6 +3,10 @@
 //! a Name field, a Password field holding a known secret, and a button.
 //! It prints `ready pid=N` once shown, `pressed name=TEXT` on every press of
 //! the button, and exits by itself after two minutes.
+//!
+//! `--private-data` opens two windows full of invented private data instead
+//! (a password shown as plain text, a card number, a code, a "bank"), next to
+//! ordinary text that must stay readable.
 
 #[cfg(not(windows))]
 fn main() {
@@ -106,7 +110,86 @@ mod app {
         }
     }
 
+    /// Static text or a field, at a rect both this and the test know.
+    fn private_data(instance: windows::Win32::Foundation::HINSTANCE, class: PCWSTR) -> windows::core::Result<HWND> {
+        let window = |title: PCWSTR, x: i32, h: i32| {
+            // SAFETY: a plain window of our own class.
+            unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    class,
+                    title,
+                    WS_POPUP | WS_VISIBLE,
+                    x,
+                    120,
+                    400,
+                    h,
+                    None,
+                    None,
+                    Some(instance),
+                    None,
+                )
+            }
+        };
+        let bank = window(w!("Accounts - Example Bank"), 560, 300)?;
+        child(
+            bank,
+            w!("STATIC"),
+            w!("Hello from your savings"),
+            0,
+            110,
+            [20, 20, 300, 24],
+        )?;
+        // SAFETY: our own window.
+        let _ = unsafe { ShowWindow(bank, SW_SHOW) };
+        let form = window(w!("Airborne Fixture"), 120, 300)?;
+        let field = (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32;
+        child(form, w!("STATIC"), w!("Password"), 0, 101, [12, 16, 90, 24])?;
+        child(
+            form,
+            w!("EDIT"),
+            w!("plumZebra"),
+            field,
+            PASSWORD_ID,
+            [120, 12, 240, 28],
+        )?;
+        child(
+            form,
+            w!("STATIC"),
+            w!("Card 4242 4242 4242 4242"),
+            0,
+            102,
+            [12, 60, 360, 28],
+        )?;
+        child(
+            form,
+            w!("STATIC"),
+            w!("Your code is 730115"),
+            0,
+            103,
+            [12, 104, 360, 28],
+        )?;
+        child(
+            form,
+            w!("STATIC"),
+            w!("Order 482913 for Sam"),
+            0,
+            104,
+            [12, 148, 360, 28],
+        )?;
+        child(
+            form,
+            w!("BUTTON"),
+            w!("Press me"),
+            WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+            BUTTON_ID,
+            [12, 200, 140, 40],
+        )?;
+        Ok(form)
+    }
+
     pub fn run() -> windows::core::Result<()> {
+        let hwnd;
         // SAFETY: a plain Win32 window on this thread with its message loop.
         unsafe {
             let instance = GetModuleHandleW(None)?;
@@ -120,7 +203,12 @@ mod app {
                 ..Default::default()
             };
             RegisterClassW(&wc);
-            let hwnd = CreateWindowExW(
+            if std::env::args().any(|a| a == "--private-data") {
+                let hwnd = private_data(instance.into(), class)?;
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                return pump(hwnd);
+            }
+            hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
                 w!("Airborne Fixture"),
@@ -162,6 +250,14 @@ mod app {
                 [100, 110, 140, 34],
             )?;
             let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+        pump(hwnd)
+    }
+
+    /// Say that the window is up and run its message loop.
+    fn pump(hwnd: HWND) -> windows::core::Result<()> {
+        // SAFETY: the message loop of this thread's own windows.
+        unsafe {
             SetTimer(Some(hwnd), 1, LIFETIME_MS, None);
             println!("ready pid={}", std::process::id());
             let _ = std::io::stdout().flush();

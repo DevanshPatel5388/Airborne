@@ -31,7 +31,27 @@ pub trait Capture {
     /// Windows: Windows.Graphics.Capture (per window in Private mode).
     /// Linux: X11 per-window capture, or the ScreenCast portal on Wayland.
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String>;
+    /// Whether that place belongs to a bank, payment, tax, wallet or password
+    /// manager window (`hide::protected`), as of the last frame.
+    fn protected(&self, _place: Place) -> bool {
+        false
+    }
 }
+
+/// Where input would go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    /// The window in front: keys and typing.
+    Front,
+    /// The topmost window at a global point: the pointer.
+    Point([f64; 2]),
+    /// Any window of this app instance (Private mode).
+    App(TargetBinding),
+}
+
+/// A `grab` error that starts with this means private areas could not be
+/// found: no frame is sent and the next capture tries again.
+pub const NOT_MASKED: &str = "frame held: ";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AxAction {

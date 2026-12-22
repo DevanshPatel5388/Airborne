@@ -11,11 +11,11 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{AxAction, Backends};
+use crate::backend::{AxAction, Backends, NOT_MASKED, Place};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::owner;
-use crate::plan::{self, Mapping};
+use crate::plan::{self, Mapping, PlannedEvent};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
 use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
@@ -86,6 +86,9 @@ fn another_airborne(error: String) -> String {
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
 const KEEP_FRAMES: usize = 16;
+/// Captures in a row that may be held back before the run ends.
+const MAX_HELD: u32 = 5;
+const PROTECTED: &str = "bad_command: this is a protected window (bank, payment, tax, wallet or password app). Ask the user to do this part";
 const KEEP_TABLES: usize = 8;
 
 const POINTER_REFUSAL_HINT: &str =
@@ -129,6 +132,8 @@ pub struct Client<T: Transport> {
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
     guard: FrameGuard,
+    /// Captures held back in a row (backend::NOT_MASKED).
+    held: u32,
     tables: VecDeque<(String, Vec<AxElement>)>,
     last_table: Option<(Vec<AxElement>, [u32; 2])>,
     table_serial: u32,
@@ -166,6 +171,7 @@ impl<T: Transport> Client<T> {
             seq: 0,
             frames: VecDeque::new(),
             guard,
+            held: 0,
             tables: VecDeque::new(),
             last_table: None,
             table_serial: 0,
@@ -311,7 +317,20 @@ impl<T: Transport> Client<T> {
         // Commands run in this same loop, so every input acknowledged so far
         // was posted before this instant and none during the grab.
         let captured = self.now();
-        let frame = self.b.capture.grab(display, &plan)?;
+        let frame = match self.b.capture.grab(display, &plan) {
+            Ok(f) => {
+                self.held = 0;
+                f
+            }
+            // Never an unmasked frame. A passing failure skips this capture;
+            // one that stays ends the run with its reason.
+            Err(why) if why.starts_with(NOT_MASKED) && self.held < MAX_HELD => {
+                self.held += 1;
+                self.log.push(why);
+                return Ok(false);
+            }
+            Err(why) => return Err(why),
+        };
         if !self.guard.allow(frame.owner, self.b.probe.as_ref()) {
             self.log
                 .push(format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard")));
@@ -352,7 +371,11 @@ impl<T: Transport> Client<T> {
     }
 
     fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
-        let tree = self.b.ax.tree(target, region, size)?;
+        let tree = if self.b.capture.protected(Place::App(target)) {
+            Vec::new() // nothing in it is listed
+        } else {
+            self.b.ax.tree(target, region, size)?
+        };
         let (elements, truncated) = privacy::element_table(&tree, target, size);
         if self.last_table.as_ref() == Some(&(elements.clone(), size))
             && let Some((table, _)) = self.tables.back()
@@ -445,7 +468,7 @@ impl<T: Transport> Client<T> {
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
                 let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
-                    (Some(target), Some(m)) => {
+                    (Some(target), Some(m)) if !self.b.capture.protected(Place::App(target)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
                         (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
                     }
@@ -561,6 +584,9 @@ impl<T: Transport> Client<T> {
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
             return Ok(json!({ "via": "dry-run", "planned": planned }));
         }
+        if self.goes_to_protected(&events, target) {
+            return Err(PROTECTED.into());
+        }
         match self.b.input.post(&events, self.cfg.mode, target) {
             Ok(via) => Ok(json!({ "via": via })),
             Err(e) => {
@@ -583,6 +609,24 @@ impl<T: Transport> Client<T> {
                 Err(e)
             }
         }
+    }
+
+    /// Pointer events count where they land, keys and text in the window that
+    /// gets them. Letting go is always allowed.
+    fn goes_to_protected(&self, events: &[PlannedEvent], target: Option<TargetBinding>) -> bool {
+        let c = &self.b.capture;
+        if target.is_some_and(|t| c.protected(Place::App(t))) {
+            return events
+                .iter()
+                .any(|e| !matches!(e, PlannedEvent::KeyUp { .. } | PlannedEvent::MouseUp { .. }));
+        }
+        events.iter().any(|e| match e {
+            PlannedEvent::MouseMove { x, y } => c.protected(Place::Point([*x, *y])),
+            PlannedEvent::KeyDown { .. } | PlannedEvent::Unicode { .. } | PlannedEvent::MouseDown { .. } => {
+                target.is_none() && c.protected(Place::Front)
+            }
+            _ => false,
+        })
     }
 
     /// Let go of every key and button the agent holds (drive mode), as a stop
@@ -652,6 +696,9 @@ impl<T: Transport> Client<T> {
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
         let target = self.binding().ok_or("no_target_app")?;
+        if self.b.capture.protected(Place::App(target)) {
+            return Err(PROTECTED.into());
+        }
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         let n = match line {
             Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => *n,

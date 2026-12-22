@@ -108,7 +108,12 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with(&[])
+}
+
+fn fixture_with(args: &[&str]) -> Fixture {
     let mut child = Command::new(env!("CARGO_BIN_EXE_airborne-fixture"))
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -425,4 +430,88 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
             .contains("off_target_window")
     );
     assert!(b.input.held().is_empty(), "nothing went down");
+}
+
+/// Mean brightness (0 to 255) of boxes `[x, y, w, h]` in a JPEG, read with the
+/// brain's own Pillow, so the check does not share code with the client.
+fn brightness(jpeg: &[u8], name: &str, boxes: &[[i32; 4]]) -> Vec<f64> {
+    let python = std::env::var("AIRBORNE_PYTHON").expect("AIRBORNE_WINDOWS_E2E=1 needs AIRBORNE_PYTHON");
+    let dir = repo().join(".scratch").join("frames");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{name}.jpg"));
+    std::fs::write(&file, jpeg).unwrap();
+    let code = "import sys\nfrom PIL import Image, ImageStat\nim = Image.open(sys.argv[1]).convert('L')\n\
+        for b in sys.argv[2:]:\n    x, y, w, h = map(int, b.split(','))\n    \
+        print(ImageStat.Stat(im.crop((x, y, x + w, y + h))).mean[0])";
+    let boxes = boxes.iter().map(|b| format!("{},{},{},{}", b[0], b[1], b[2], b[3]));
+    let out = Command::new(python)
+        .args(["-c", code])
+        .arg(&file)
+        .args(boxes)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| l.trim().parse().unwrap())
+        .collect()
+}
+
+/// The picture that would be sent, with private data on the real screen.
+#[test]
+fn private_data_is_black_in_the_picture_and_the_rest_is_not() {
+    if !enabled() {
+        return;
+    }
+    win::init().unwrap();
+    let _fx = fixture_with(&["--private-data"]);
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut b = win::backends(None, false).unwrap();
+    let bounds = b.capture.display_bounds(1).unwrap();
+    assert!(
+        bounds[2] >= 960.0 && bounds[2] <= 1920.0,
+        "the frame is not scaled: {bounds:?}"
+    );
+    let plan = privacy::plan_capture(&CaptureScope::FullScreen { display: 1 }, bounds, &[]).unwrap();
+    // The first frame reads everything, the next ones only what changed.
+    for n in 0..3 {
+        let t = Instant::now();
+        let f = b.capture.grab(1, &plan).unwrap();
+        eprintln!(
+            "masking e2e: frame {n} {}x{} took {} ms",
+            f.width,
+            f.height,
+            t.elapsed().as_millis()
+        );
+        let seen = brightness(
+            &f.jpeg,
+            &format!("masked-{n}"),
+            &[
+                [246, 136, 60, 16],   // the password shown as plain text
+                [172, 184, 130, 10],  // the card number
+                [216, 228, 40, 10],   // the code
+                [600, 160, 300, 200], // the bank's window
+                [132, 268, 130, 16],  // "Order 482913 for Sam"
+                [140, 324, 120, 30],  // the button
+                [300, 360, 200, 40],  // empty window
+            ],
+        );
+        eprintln!("masking e2e: brightness {seen:?}");
+        for (i, what) in ["password", "card number", "code", "bank window"].iter().enumerate() {
+            assert!(seen[i] < 25.0, "frame {n}: the {what} is visible ({})", seen[i]);
+        }
+        for (i, what) in [(4, "ordinary text"), (5, "button"), (6, "window")] {
+            assert!(seen[i] > 120.0, "frame {n}: the {what} is hidden ({})", seen[i]);
+        }
+    }
+    use airborne_client_core::backend::Place;
+    assert!(
+        b.capture.protected(Place::Point([700.0, 200.0])),
+        "a click in the bank's window"
+    );
+    assert!(
+        !b.capture.protected(Place::Point([200.0, 340.0])),
+        "a click on the button"
+    );
 }
