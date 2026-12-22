@@ -27,7 +27,12 @@ if (-not (Test-Path $Client)) {
     cargo build --locked --release --manifest-path clients\Cargo.toml -p airborne-windows
 }
 
-$Brain = Start-Process -FilePath ".\.venv\Scripts\python.exe" -ArgumentList "-m","airborne.cli","serve","--provider","fake:demo","--decider","local" -PassThru -WindowStyle Minimized
+$TokenBytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($TokenBytes)
+$env:AIRBORNE_OWNER_TOKEN = -join ($TokenBytes | ForEach-Object { $_.ToString("x2") })
+$Provider = "fake:demo"
+if ($env:GEMINI_API_KEY) { $Provider = "gemini:gemini-3.6-flash" }
+$Brain = Start-Process -FilePath ".\.venv\Scripts\python.exe" -ArgumentList "-m","airborne.cli","serve","--provider",$Provider,"--decider","local" -PassThru -WindowStyle Minimized
 try {
     $ready = $false
     for ($i = 0; $i -lt 40; $i++) {
