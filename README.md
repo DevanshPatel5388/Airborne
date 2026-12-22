@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml"><img src="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/DevanshPatel5388/Airborne/actions/workflows/ci.yml"><img src="https://github.com/DevanshPatel5388/Airborne/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Windows-preview-0078D4" alt="Windows preview">
@@ -16,7 +16,7 @@
 
 <p align="center"><b>The #1 open-source alternative to OpenAI Skydive. Talk, it clicks.</b></p>
 
-<p align="center">Airborne is Airborne with the product name changed. Source: <a href="https://github.com/walidboulanouar/freefall">walidboulanouar/airborne</a> (MIT).</p>
+<p align="center">Airborne is the Freefall 0.3.0 source with the product name changed. Updates and downloads come from <a href="https://github.com/DevanshPatel5388/Airborne">DevanshPatel5388/Airborne</a>.</p>
 
 <p align="center">
   <img src="assets/airborne-hook-talk-small.gif" alt="Airborne in motion: you say what you want, and the Airborne companion flies to the right spot on screen and does it." width="420">
@@ -26,10 +26,10 @@ Airborne is a voice and screen agent for Mac, Windows and Linux (Windows and Lin
 
 ## Install
 
-Version 0.3.0 (17 Dec 2026) ships for Mac, Windows and Linux. Mac: macOS 14 or later on Apple silicon; Intel Macs are not supported ([see below](#intel-mac)). Windows and Linux are in preview: a Windows MSI (not signed yet) and a Linux AppImage are on the [releases page](https://github.com/walidboulanouar/freefall/releases/latest).
+Version 0.3.0 (17 Dec 2026) ships for Mac, Windows and Linux. Mac: macOS 14 or later on Apple silicon; Intel Macs are not supported ([see below](#intel-mac)). Windows and Linux are in preview: a Windows MSI (not signed yet) and a Linux AppImage are on the [releases page](https://github.com/DevanshPatel5388/Airborne/releases/latest).
 
 <p>
-  <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Airborne-macOS.dmg"><img src="https://img.shields.io/badge/Download-Airborne%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Airborne for macOS (DMG)"></a>
+  <a href="https://github.com/DevanshPatel5388/Airborne/releases/latest/download/Airborne-macOS.dmg"><img src="https://img.shields.io/badge/Download-Airborne%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Airborne for macOS (DMG)"></a>
 </p>
 
 <p align="center">
@@ -47,7 +47,7 @@ Version 0.3.0 (17 Dec 2026) ships for Mac, Windows and Linux. Mac: macOS 14 or l
 One line in Terminal (checks the SHA-256 before it installs anything, no sudo):
 
 ```bash
-curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh
+curl -fsSL https://github.com/DevanshPatel5388/Airborne/install.sh | sh
 ```
 
 Homebrew is not published yet. Use the one-line installer or the DMG above.
@@ -76,7 +76,7 @@ You can ask an AI coding agent to install Airborne. The agent can download and b
 Steps for the agent:
 
 ```bash
-curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh      # checks the SHA-256, installs Airborne.app, opens it
+curl -fsSL https://github.com/DevanshPatel5388/Airborne/install.sh | sh      # checks the SHA-256, installs Airborne.app, opens it
 # or, from source:
 git clone https://github.com/DevanshPatel5388/Airborne && cd Airborne && make app && open app/build/Airborne.app
 ```
@@ -557,7 +557,7 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 
 **Windows from this checkout.** On Windows 11, install Python 3.12 and Rust, then run `powershell -ExecutionPolicy Bypass -File .\scripts\windows-start.ps1`. The first start builds `airborne-windows`. Dry-run plans only. Background needs the app executable, for example `notepad`. Drive asks you to type YES, then moves the real mouse and keyboard. Confirmations ask in the terminal. Esc twice stops a task. The demo planner needs no key.
 
-**Windows or Linux?** Yes, in preview. Next to the Mac app, v0.3.0 ships a Windows installer (an MSI, not signed yet) and a Linux AppImage (X11 and Wayland), on the [releases page](https://github.com/walidboulanouar/freefall/releases/latest). On both, nothing is captured or sent before you agree to the services named. Both still need more testing on real machines, so expect rough edges and please report what you find.
+**Windows or Linux?** Yes, in preview. Next to the Mac app, v0.3.0 ships a Windows installer (an MSI, not signed yet) and a Linux AppImage (X11 and Wayland), on the [releases page](https://github.com/DevanshPatel5388/Airborne/releases/latest). On both, nothing is captured or sent before you agree to the services named. Both still need more testing on real machines, so expect rough edges and please report what you find.
 
 <a id="intel-mac"></a>**Intel Mac?** Not supported, and not tested; Airborne says so plainly instead of failing. `Airborne-macOS.dmg` is built for Apple silicon only. A source install (`make app`) stops at the `cryptography` package: since version 49 it ships no ready-made wheel for Intel Macs, so pip builds it, which needs a Rust toolchain and OpenSSL 3 (macOS only has LibreSSL). Airborne does not pin an older `cryptography` because those versions have known security advisories. To try anyway, at your own risk: install Rust with [rustup](https://rustup.rs) and OpenSSL 3 (for example Homebrew's `openssl@3` formula), then run `export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (the [cryptography install docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos) have the details). Other parts may still not work on an Intel Mac.
 

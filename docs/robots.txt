@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://walidboulanouar.github.io/freefall/sitemap.xml
+Sitemap: https://github.com/DevanshPatel5388/Airborne/sitemap.xml

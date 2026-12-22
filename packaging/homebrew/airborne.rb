@@ -6,8 +6,8 @@ cask "airborne" do
   version "0.0.0"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
 
-  url "https://github.com/walidboulanouar/freefall/releases/download/v#{version}/Airborne-macOS.dmg",
-      verified: "github.com/walidboulanouar/freefall/"
+  url "https://github.com/DevanshPatel5388/Airborne/releases/download/v#{version}/Airborne-macOS.dmg",
+      verified: "github.com/DevanshPatel5388/Airborne/"
   name "Airborne"
   desc "Open-source voice and screen agent that clicks and types in your apps"
   homepage "https://airborne.run/"

@@ -1,10 +1,10 @@
 #!/bin/sh
 # Install Airborne, the open-source voice and screen agent, in one line:
 #
-#   curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh
+#   curl -fsSL https://github.com/DevanshPatel5388/Airborne/install.sh | sh
 #
 # macOS 14+: downloads Airborne-macOS.dmg from the latest release of
-# https://github.com/walidboulanouar/freefall, checks it against SHA256SUMS from the same release, copies
+# https://github.com/DevanshPatel5388/Airborne, checks it against SHA256SUMS from the same release, copies
 # Airborne.app to /Applications (or ~/Applications when /Applications is not
 # writable), clears the download quarantine flag on that app only, and opens it.
 # Linux: puts the AppImage in ~/.local/bin/airborne after the same check.
@@ -20,7 +20,7 @@
 #   AIRBORNE_OS, AIRBORNE_ARCH   override uname (tests)
 set -eu
 
-REPO='walidboulanouar/airborne'
+REPO='DevanshPatel5388/Airborne'
 DMG_NAME=Airborne-macOS.dmg
 APPIMAGE_NAME=Airborne-linux-x86_64.AppImage
 MSI_NAME=Airborne-windows-x64.msi
