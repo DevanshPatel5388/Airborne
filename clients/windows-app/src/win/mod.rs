@@ -270,12 +270,12 @@ pub fn main() -> i32 {
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let err = |what: &'static str| move |e: windows::core::Error| format!("{what}: {e}");
-    let dir = data_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     if let Some(i) = args.iter().position(|a| a == "--write-icon") {
         let path = args.get(i + 1).ok_or("--write-icon PATH")?;
         return std::fs::write(path, paint::ico()).map_err(|e| e.to_string());
     }
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // SAFETY: one-time process and thread setup, then plain window creation
     // on this thread; the mutex is held until the process ends.
     let (main, icon) = unsafe {

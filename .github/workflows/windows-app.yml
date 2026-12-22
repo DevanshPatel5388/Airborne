@@ -47,3 +47,20 @@ jobs:
           name: windows-app-pictures
           path: shots
           retention-days: 7
+      # Small copies in the log, for reviewers who cannot open run artifacts.
+      # They show the runner's own empty desktop with the Demo model.
+      - name: Pictures in the log
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
+          $q = New-Object System.Drawing.Imaging.EncoderParameters 1
+          $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 72L
+          foreach ($f in Get-ChildItem shots -Filter *.png -ErrorAction SilentlyContinue) {
+            $b = [System.Drawing.Image]::FromFile($f.FullName)
+            $m = New-Object System.IO.MemoryStream
+            $b.Save($m, $jpeg, $q); $b.Dispose()
+            $t = [Convert]::ToBase64String($m.ToArray())
+            for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIC $($f.BaseName) " + $t.Substring($i, [Math]::Min(8000, $t.Length - $i)) }
+          }

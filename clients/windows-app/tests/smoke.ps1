@@ -104,15 +104,18 @@ Check ($cpu -lt 6) "idle use stays low"
 Stop-App
 
 Write-Host "`n== Hidden from pictures of the screen"
+$before = Shot "07-before"
 Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $false; mode = "dry-run" })
 $null = Until "the panel opens" 30 { Seen "Airborne" }
 Start-Sleep 3
 $p = Shot "07-hidden"
 $a = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$blue = 0
-for ($x = $a.Right - 370; $x -lt $a.Right - 14; $x += 3) { for ($y = $a.Bottom - 420; $y -lt $a.Bottom - 14; $y += 3) { $c = $p.GetPixel($x, $y); if ($c.B -gt 200 -and $c.R -lt 100 -and $c.G -lt 150) { $blue++ } } }
-$p.Dispose()
-Check ($blue -eq 0) "the panel is not in a picture of the screen ($blue blue points)"
+$differs = 0; $points = 0
+for ($x = $a.Right - 360; $x -lt $a.Right - 20; $x += 4) { for ($y = $a.Bottom - 380; $y -lt $a.Bottom - 20; $y += 4) {
+  $points++; $c = $p.GetPixel($x, $y); $d = $before.GetPixel($x, $y)
+  if ([Math]::Abs($c.R - $d.R) + [Math]::Abs($c.G - $d.G) + [Math]::Abs($c.B - $d.B) -gt 40) { $differs++ } } }
+$p.Dispose(); $before.Dispose()
+Check ($differs -lt $points / 100) "the panel is not in a picture of the screen ($differs of $points points differ)"
 Stop-App
 
 Write-Host "`n== First start"

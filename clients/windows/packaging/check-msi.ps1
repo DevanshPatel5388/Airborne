@@ -7,7 +7,7 @@
   installs the MSI silently and checks:
   - Apps and features lists Airborne (an uninstall entry named Airborne, with
     its version and the uninstall command);
-  - the Start menu entry "Airborne" points at airborne.cmd in the install folder;
+  - the Start menu entry "Airborne" points at bin\Airborne.exe in the install folder;
   - the installed files are there, and the installed brain imports, with the
     parts of pywin32 that mcp uses;
   - bin\ is on the machine PATH, and airborne-brain.cmd and airborne-windows.exe
@@ -65,7 +65,7 @@ if ($Entry.Publisher -ne "Airborne") { throw "Apps and features: publisher '$($E
 if (-not ($Entry.UninstallString -match "MsiExec\.exe")) { throw "Apps and features: no uninstall command ($($Entry.UninstallString))" }
 Write-Host "Apps and features: $($Entry.DisplayName) $($Entry.DisplayVersion)"
 
-foreach ($f in @("airborne.cmd", "airborne-brain.cmd", "bin\airborne-brain.cmd", "bin\airborne-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
+foreach ($f in @("airborne.cmd", "airborne-brain.cmd", "bin\airborne-brain.cmd", "bin\airborne-windows.exe", "bin\Airborne.exe", "brain\python\python.exe", "LICENSE.txt")) {
   if (-not (Test-Path -LiteralPath (Join-Path $InstallDir $f))) { throw "missing after install: $f" }
 }
 
@@ -107,7 +107,7 @@ if ($Launcher -match "[^\r]`n") { throw "airborne.cmd was installed with LF-only
 
 if (-not (Test-Path -LiteralPath $Shortcut)) { throw "no Start menu entry at $Shortcut" }
 $Link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
-$Want = Join-Path $InstallDir "airborne.cmd"
+$Want = Join-Path $InstallDir "bin\Airborne.exe"
 if ($Link.TargetPath -ne $Want) { throw "the Start menu entry points at '$($Link.TargetPath)', expected '$Want'" }
 Write-Host "Start menu: Airborne -> $($Link.TargetPath)"
 
