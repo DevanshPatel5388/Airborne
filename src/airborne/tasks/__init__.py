@@ -8,6 +8,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..shield.text import hide
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,7 +82,7 @@ class TaskStore:
                 status = "active"
             cur = self.db.execute(
                 "INSERT INTO tasks (id, title, status, created, updated) VALUES (?,?,?,?,?)",
-                (new_id, title, status, now, now),
+                (new_id, hide(title), status, now, now),
             )
         self.log("task_add", title, cur.lastrowid)
         return Task(cur.lastrowid, title, status)
@@ -139,7 +141,7 @@ class TaskStore:
 
     def note_for(self, task_id: int | None, text: str) -> None:
         """Save to the chosen task. An unassigned note stays unassigned."""
-        self.db.execute("INSERT INTO notes (task_id, text, created) VALUES (?,?,?)", (task_id, text, time.time()))
+        self.db.execute("INSERT INTO notes (task_id, text, created) VALUES (?,?,?)", (task_id, hide(text), time.time()))
         self.db.commit()
 
     def notes(self, task_id: int | None = None, limit: int = 10) -> list[str]:
@@ -152,7 +154,7 @@ class TaskStore:
     def log(self, kind: str, text: str, task_id: int | None = None) -> None:
         self.db.execute(
             "INSERT INTO history (task_id, session, kind, text, created) VALUES (?,?,?,?,?)",
-            (task_id, self.session, kind, text, time.time()),
+            (task_id, self.session, kind, hide(text), time.time()),
         )
         self.db.commit()
 

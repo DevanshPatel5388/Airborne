@@ -26,6 +26,7 @@ from websockets.exceptions import ConnectionClosed
 
 from ..config import ws_proxy
 from ..redact import redact
+from ..shield import net
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 DEFAULT_MODEL = "gemini-4-live"
@@ -253,9 +254,7 @@ class GeminiLiveSession:
         """Open the WebSocket, send `setup`, and wait for `setupComplete`."""
         self._closed = False
         url = build_ws_url(self.base_url)
-        from ..privacy.net import check_url
-
-        check_url(url, purpose="ai")
+        net.check(url)
         ssl_ctx = ssl.create_default_context(cafile=certifi.where()) if url.startswith("wss://") else None
         self._ws_cm = connect(
             url,

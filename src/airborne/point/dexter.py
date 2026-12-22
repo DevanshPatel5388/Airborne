@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 from PIL import Image, ImageDraw
 
 from ..config import ws_proxy
+from ..shield import net
 from . import wire
 from .gestures import Lane, classify, presses_twice, to_px
 from .wire import Rect
@@ -222,9 +223,7 @@ class DexterPointer:
             return await self._connect(self.url)
         from websockets.asyncio.client import connect
 
-        from ..privacy.net import check_url
-
-        check_url(self.url, purpose="ai")
+        net.check(self.url)
 
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else None
         return await connect(

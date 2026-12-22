@@ -174,3 +174,17 @@ def _tests_do_not_depend_on_the_host(request: pytest.FixtureRequest, monkeypatch
     yield
     if problems:
         pytest.fail("this test depends on the OS it runs on:\n  " + "\n  ".join(sorted(set(problems))))
+
+
+@pytest.fixture(autouse=True)
+def _shield_defaults(request, monkeypatch):
+    """The tests written before `free_only` start paid providers on fake
+    servers, so they run with it off, as a user can choose; test_shield_*.py
+    tests it on. shield.harden also limits this process's connections, as a
+    real command does; the next test starts without that."""
+    if not request.path.name.startswith("test_shield_"):
+        monkeypatch.setattr("airborne.shield.free.DEFAULT_ON", False)
+    yield
+    from airborne.shield import net
+
+    net.disarm()

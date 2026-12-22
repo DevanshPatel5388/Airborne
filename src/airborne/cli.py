@@ -18,6 +18,7 @@ from typing import TextIO
 
 from . import __version__, app_status
 from .config import Config, ConfigError, load_config, split_spec
+from .shield import free, harden, net
 
 DEFAULT_PING_MODELS = {
     "openai": "openai:gpt-6-luna",
@@ -109,7 +110,7 @@ def _config_from_args(args) -> Config:
     if getattr(args, "exclude_app", None):
         cfg.exclude_bundle_ids = list(cfg.exclude_bundle_ids) + list(args.exclude_app)
     _apply_key_envs(cfg, getattr(args, "key_env", None))
-    return cfg
+    return harden(cfg)
 
 
 def _key_vendor(spec: str) -> str | None:
@@ -341,7 +342,6 @@ async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
     import httpx
 
     out = []
-    from .privacy.net import check_url
     # Loopback servers skip HTTP(S)_PROXY: a proxy cannot reach this Mac's localhost.
     async with (
         httpx.AsyncClient(timeout=0.5, trust_env=False, transport=transport) as local_c,
@@ -353,7 +353,6 @@ async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
             except ValueError as exc:
                 out.append((vendor, f"misconfigured: {exc}"))
                 continue
-            check_url(url, purpose="ai")
             c = local_c if _is_loopback(url) else remote_c
             # A gateway that asks for a key (public #1283): the vendor's own key,
             # to that vendor's configured address only.
@@ -900,7 +899,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .act.backend import make_input_backend
     from .act.executor import Executor
     from .brain import Brain, BrainConfig, Printer, timing_table
-    from .capture.backends import make_backend
+    from .capture.backends import make_backend, require_masked
     from .capture.capturer import Capturer
     from .capture.displays import cursor_position, pick_display
     from .capture.gate import ChangeGate
@@ -920,10 +919,6 @@ async def _run_async(args, cfg: Config) -> int:
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"airborne {__version__} | mode={mode} | session {tele.session_id}")
 
-    from .privacy.free import require_free
-
-    require_free(cfg.provider, cfg)
-    require_free(cfg.decider, cfg)
     provider = get_provider(cfg.provider, cfg)
     for note in cfg.kept_local:
         out(f"note: {note}")
@@ -943,6 +938,7 @@ async def _run_async(args, cfg: Config) -> int:
     )
 
     try:
+        require_masked(cfg)
         display = pick_display(cfg.display)
         backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
     except Exception as exc:
@@ -1822,12 +1818,8 @@ def cmd_serve(args):
     print(interpreter_line(), flush=True)
     if cfg.provider_note:
         print(f"note: {cfg.provider_note}", flush=True)
-    if getattr(cfg, "free_only", False):
-        print(
-            "note: free_only is on. Airborne cannot see whether a Google project has billing turned on. "
-            "See https://ai.google.dev/gemini-api/docs/pricing",
-            flush=True,
-        )
+    if cfg.free_only and cfg.provider.startswith(("gemini", "google")):
+        print(f"note: {free.NOTE}", flush=True)
     for note in serve_notes(cfg):
         print(f"note: {note}", flush=True)
     if os.environ.get("AIRBORNE_EXIT_WITH_APP") == "1":
@@ -1861,7 +1853,8 @@ def cmd_serve(args):
         flush=True,
     )
     try:
-        asyncio.run(serve(args.host, args.port, cfg))
+        with net.also(frozenset({args.host})):  # where it listens, not where it sends
+            asyncio.run(serve(args.host, args.port, cfg))
     except OSError as exc:
         # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
         if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
@@ -1948,6 +1941,8 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    finally:
+        net.disarm()
 
 
 if __name__ == "__main__":

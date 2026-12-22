@@ -28,6 +28,7 @@ from typing import Any, Callable
 import httpx
 
 from .config import Config
+from .shield import net
 
 CATALOG_VENDORS = ("openrouter", "vercel")
 TTL_S = 24 * 3600
@@ -144,9 +145,6 @@ def fetch(url: str, transport: httpx.BaseTransport | None = None) -> Any:
     """GET the public model list. Only user-agent and accept headers are sent:
     no key, no cookie (a fresh client with no cookie jar shared with anything)."""
     # trust_env=False: no ~/.netrc credentials and no proxy auth from the environment.
-    from .privacy.net import check_url
-
-    check_url(url, purpose="download")
     with httpx.Client(
         timeout=TIMEOUT,
         transport=transport,
@@ -241,7 +239,8 @@ def load(
         cat = Catalog(vendor, cached[1], cached[0], "cache")
     else:
         try:
-            models = parse(vendor, fetch(url, transport))
+            with net.also(net.MODEL_LIST_HOSTS):
+                models = parse(vendor, fetch(url, transport))
         except (CatalogError, httpx.HTTPError) as exc:
             reason = str(exc) if isinstance(exc, CatalogError) else type(exc).__name__
             if not cached:

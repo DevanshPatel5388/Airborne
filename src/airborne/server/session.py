@@ -37,6 +37,7 @@ from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
 from ..safety.gate import TypedLine
+from ..shield.calls import task_problem
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
@@ -1121,6 +1122,8 @@ class Session:
             )
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
+        if problem := task_problem(text):
+            raise ValueError(problem)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
@@ -1715,11 +1718,12 @@ class Session:
         if self.local and op == "run_task":
             self.validate_mode(args.get("mode") or self.mode)
         if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
-            from ..capture.backends import make_backend
+            from ..capture.backends import make_backend, require_masked
             from ..capture.capturer import Capturer
             from ..capture.displays import pick_display
             from ..capture.gate import ChangeGate
 
+            require_masked(self.cfg)
             self.capture = Capturer(
                 make_backend("auto", self.cfg.exclude_bundle_ids),
                 pick_display(self.cfg.display),

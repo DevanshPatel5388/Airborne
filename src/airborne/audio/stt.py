@@ -259,9 +259,6 @@ class LocalWhisper(OpenAITranscription):
         return False  # a Whisper server on this Mac takes no key
 
     def _client(self) -> httpx.AsyncClient:
-        from ..privacy.net import check_url
-
-        check_url(self.base_url, purpose="ai")
         return httpx.AsyncClient(
             trust_env=False, follow_redirects=False, timeout=httpx.Timeout(self.timeout_s, connect=2.0)
         )
@@ -420,6 +417,9 @@ def voice_stays_local(config: Config) -> bool:
 
 
 def make_stt(spec: str, config: Config) -> STT:
+    from ..shield import free
+
+    free.check("speech", spec, config)
     vendor, model = split_spec(spec)
     language = getattr(config, "stt_language", "")
     if vendor == "fake":

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from ..config import load_config
 from ..server import Session, socket_path
+from ..shield import harden
 
 Mode = Literal["dry-run", "background", "drive", "guide"]
 
@@ -107,7 +108,7 @@ class Bridge:
                 await self.close()
                 return response["value"]
         if not self.local:
-            self.local = Session(load_config())
+            self.local = Session(harden(load_config()))
         return await self.local.call(op, **args)
 
 

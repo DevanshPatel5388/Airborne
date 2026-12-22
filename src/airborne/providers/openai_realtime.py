@@ -12,6 +12,7 @@ import certifi
 from websockets.asyncio.client import connect
 
 from ..config import ws_proxy
+from ..shield import net
 from .base import ProviderError, StreamTiming
 from .openai_responses import image_part
 
@@ -37,9 +38,7 @@ class OpenAIRealtime:
         self.timing = StreamTiming()
         key = self.api_key or os.environ["OPENAI_API_KEY"]
         url = self.base_url.replace("https://", "wss://", 1) + "/realtime?" + urlencode({"model": self.model})
-        from ..privacy.net import check_url
-
-        check_url(url, purpose="ai")
+        net.check(url)
         async with connect(
             url,
             ssl=ssl.create_default_context(cafile=certifi.where()),

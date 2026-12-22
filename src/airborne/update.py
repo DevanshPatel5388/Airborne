@@ -40,6 +40,8 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urljoin, urlsplit
 
+from .shield import net
+
 # The public repo the releases come from. scripts/export_public.py rewrites
 # it to the repo named by --repo-url.
 FEED_REPO = "DevanshPatel5388/Airborne"
@@ -156,12 +158,16 @@ def _tls_context() -> ssl.SSLContext:
 
 
 def _open(feed: Feed, url: str, accept: str, timeout: float):
-    """GET `url`, following redirects only to allowed hosts. Returns (conn, response)."""
+    """GET `url`, following redirects only to allowed hosts. Returns (conn, response).
+    GitHub is reachable only here, for the update the user asked about."""
+    with net.also(net.UPDATE_HOSTS):
+        return _get(feed, url, accept, timeout)
+
+
+def _get(feed: Feed, url: str, accept: str, timeout: float):
     for _ in range(MAX_REDIRECTS + 1):
         feed.check_url(url)
-        from .privacy.net import check_url
-
-        check_url(url, purpose="update")
+        net.check(url)
         parts = urlsplit(url)
         if parts.scheme == "https":
             conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=timeout, context=_tls_context())

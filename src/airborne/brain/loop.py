@@ -57,6 +57,8 @@ from ..safety.gate import (
 from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
+from ..shield.calls import task_problem, types_placeholder
+from ..shield.text import hide
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
@@ -343,11 +345,11 @@ class Printer:
         self.out = out or sys.stdout
 
     def __call__(self, msg: str) -> None:
-        self.out.write(f"[{self.clock.now():7.3f}] {msg}\n")
+        self.out.write(f"[{self.clock.now():7.3f}] {hide(msg)}\n")
         self.out.flush()
 
     def raw(self, msg: str) -> None:
-        self.out.write(msg + "\n")
+        self.out.write(hide(msg) + "\n")
         self.out.flush()
 
 
@@ -654,6 +656,8 @@ class Brain:
         `hold shift` before the refused line is not left down."""
         if self._refused_turn and not self.cfg.guide and self._lets_go(cmd):
             return False
+        if types_placeholder(cmd.raw):
+            return True
         if (
             self.cfg.background
             and not self._releasing
@@ -703,6 +707,15 @@ class Brain:
                 self.confirmed.append(f"{cmd.as_written} (skipped: an earlier line was refused)")
             else:
                 self._refused_turn = True
+                if types_placeholder(cmd.raw):
+                    self.confirmed.append(f"{cmd.verb} (refused: the text is hidden)")
+                    self.feedback.append(
+                        "That line held a [hidden: ...] mark. It stands for private data you cannot see or type: ask "
+                        "the user to fill in that part. The rest of that turn was skipped."
+                    )
+                    self.print(f"  REFUSED {cmd.verb}: hidden private data")
+                    self._finish_timing(timing)
+                    return
                 if (why := self._type_too_long(cmd)) is not None:
                     n = len(cmd.args.get("text", ""))
                     self.confirmed.append(f"type ({n} characters) (refused: too long for one type line)")
@@ -1796,11 +1809,6 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
-        from ..privacy.text import task_has_private_data
-
-        if task_has_private_data(self.task):
-            self.print("This task contains private data. Type that part yourself.")
-            return 0, True
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
@@ -2353,6 +2361,9 @@ class Brain:
         return acting() if not self.cfg.dry_run and not self.cfg.guide else nullcontext()
 
     async def _run(self, task: str) -> RunResult:
+        if problem := task_problem(task):
+            self.print(f"stopped: {problem}")
+            return RunResult("error", error=problem)
         self.task = task
         start = self.clock.now()
         if self.tasks.active() is None:

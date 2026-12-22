@@ -207,11 +207,13 @@ class AppNotes:
         if not notes:
             self._unlink()
             return
+        from .shield.text import hide_all
+
         # A unique temp name in the same folder: two writers never share one.
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:  # mkstemp makes it 0600
-                json.dump({"version": 1, "apps": notes}, fh, ensure_ascii=False, indent=2)
+                json.dump({"version": 1, "apps": hide_all(notes)}, fh, ensure_ascii=False, indent=2)
             _while_shared(lambda: os.replace(tmp, self.path))
         except BaseException:
             Path(tmp).unlink(missing_ok=True)

@@ -138,6 +138,21 @@ class MSSBackend:
         return downscale(img, max_edge)
 
 
+def require_masked(cfg) -> None:
+    """Windows: only the Windows client blacks out private areas, so the
+    brain's own capture must not feed a model there."""
+    from ..safety.egress import is_local
+    from ..shield import net
+
+    if is_local("provider", cfg.provider, cfg) and is_local("decider", cfg.decider, cfg):
+        return  # the screen does not leave this computer
+    if sys.platform == "win32" and net.armed() and not cfg.unmasked_capture:
+        raise CaptureError(
+            "this command would send your screen without hiding private areas. Use the Airborne Windows client "
+            "(scripts\\windows-start.ps1), or set unmasked_capture = true in your own config file to accept that"
+        )
+
+
 def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = None):
     errors = []
     if sys.platform == "win32":

@@ -10,6 +10,7 @@ import httpx
 
 from ..config import _is_loopback
 from ..redact import redact_provider_text
+from ..shield import net
 from .base import ProviderError, StreamTiming, parse_retry_after
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
@@ -48,9 +49,7 @@ def _origin(url: str) -> str:
 def client(base_url: str = "") -> httpx.AsyncClient:
     """One pooled client per base URL and event loop so TLS sessions are reused."""
     if base_url:
-        from ..privacy.net import check_url
-
-        check_url(base_url, purpose="ai")
+        net.check(base_url)
     loop = asyncio.get_running_loop()
     entry = _clients.get(base_url)
     if entry is None or entry[0] is not loop or entry[1].is_closed:
