@@ -53,3 +53,17 @@ Windows desktop end-to-end tests in `clients/windows/tests/e2e_windows.rs` did n
 | click | 501 / 501 | 807 / 841 | 2064 / 2217 | 2486 / 2639 | - | 2974 / 3197 | 5/5 |
 
 The benchmark printed websocket handshake noise for HEAD probes. Every scenario still finished 5/5.
+
+## After the security layer
+
+| Check | Result |
+| --- | --- |
+| Private data in a real Windows screenshot (`windows-latest`, 1024x768) | black in every frame; ordinary text and the button still visible |
+| Same picture, masking plus encoding, nothing changed | about 85 ms |
+| First picture of a session | about 1.1 s |
+| Text filter, one planner turn (10,000 characters) | about 8 ms |
+| `scripts/bench_speed.py --runs 3`, medians before / after | search 2993 / 2991, answer 2350 / 2350, scroll 930 / 930, find 3880 / 3884, click 2984 / 2982 ms |
+
+The `airborne owner` test that failed above passes now: its two expected values
+still came from before the rename. Not measured: a 1080p or 4K desktop, and a
+real model.

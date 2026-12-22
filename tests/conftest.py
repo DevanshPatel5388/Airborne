@@ -184,6 +184,8 @@ def _shield_defaults(request, monkeypatch):
     real command does; the next test starts without that."""
     if not request.path.name.startswith("test_shield_"):
         monkeypatch.setattr("airborne.shield.free.DEFAULT_ON", False)
+        # On Windows they also run `airborne run` against fake cloud servers.
+        monkeypatch.setenv("AIRBORNE_UNMASKED_CAPTURE", "1")
     yield
     from airborne.shield import net
 
