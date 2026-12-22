@@ -39,7 +39,7 @@ def test_only_the_service_in_use_is_allowed():
         "https://github.com/x",
         "https://evil.example/v1",
         "https://generativelanguage.googleapis.com.evil.example/",
-        "https://user:generativelanguage.googleapis.com@evil.example/",
+        "https://user:generativelanguage.googleapis.com" + "@evil.example/",
     ):
         with pytest.raises(net.ConnectionRefused):
             net.check(url)

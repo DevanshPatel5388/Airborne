@@ -465,8 +465,6 @@ fn private_data_is_black_in_the_picture_and_the_rest_is_not() {
         return;
     }
     win::init().unwrap();
-    let _fx = fixture_with(&["--private-data"]);
-    std::thread::sleep(Duration::from_millis(1500));
     let mut b = win::backends(None, false).unwrap();
     let bounds = b.capture.display_bounds(1).unwrap();
     assert!(
@@ -474,7 +472,13 @@ fn private_data_is_black_in_the_picture_and_the_rest_is_not() {
         "the frame is not scaled: {bounds:?}"
     );
     let plan = privacy::plan_capture(&CaptureScope::FullScreen { display: 1 }, bounds, &[]).unwrap();
-    // The first frame reads everything, the next ones only what changed.
+    // The first frame reads everything. The private data comes up after it, so
+    // the next one must find it in what changed; the last one changes nothing.
+    let t = Instant::now();
+    b.capture.grab(1, &plan).unwrap();
+    eprintln!("masking e2e: first frame took {} ms", t.elapsed().as_millis());
+    let _fx = fixture_with(&["--private-data"]);
+    std::thread::sleep(Duration::from_millis(1500));
     for n in 0..3 {
         let t = Instant::now();
         let f = b.capture.grab(1, &plan).unwrap();
