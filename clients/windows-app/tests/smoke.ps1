@@ -14,6 +14,8 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+  public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(60); mouse_event(2,0,0,0,UIntPtr.Zero); System.Threading.Thread.Sleep(40); mouse_event(4,0,0,0,UIntPtr.Zero); }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte s, uint f, UIntPtr e);
@@ -178,8 +180,26 @@ Write-Host "`n== First start"
 Start-App (@{ let_model_see = $true })
 $null = Until "setup opens" 30 { Seen "Welcome to Airborne" }
 Start-Sleep 2; (Shot "08-setup").Dispose()
-$null = Button "Welcome to Airborne" "Gemini Recommended Free Google key. Best at reading screens."
-Start-Sleep 1
+function Card($start) {
+  $h = [W]::FindWindowW("AirborneWindow", "Welcome to Airborne")
+  $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Button)
+  for ($i = 0; $i -lt 50; $i++) {
+    $e = @([System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll([System.Windows.Automation.TreeScope]::Descendants, $c)) | Where-Object { $_.Current.Name -like "$start*" } | Select-Object -First 1
+    if ($e) { $r = $e.Current.BoundingRectangle; if ($r.Width -gt 50) { return $r } }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "no card $start"
+}
+function Provider { try { (Get-Content "$Data\settings.json" -Raw | ConvertFrom-Json).provider } catch { "" } }
+$cards = @{ Gemini = Card "Gemini"; Demo = Card "Demo"; Local = Card "Local" }
+$missed = 0
+foreach ($n in 1..6) { foreach ($name in "Gemini", "Demo", "Local") {
+  $r = $cards[$name]; [W]::Click([int]($r.X + $r.Width * 0.8), [int]($r.Y + $r.Height / 2))
+  $t = Get-Date; while ((Provider) -ne $name -and ((Get-Date) - $t).TotalSeconds -lt 3) { Start-Sleep -Milliseconds 20 }
+  if ((Provider) -ne $name) { $missed++; Write-Host "click $n on $name was missed" }
+} }
+Check ($missed -eq 0) "18 of 18 mouse clicks counted"
+$r = $cards["Gemini"]; [W]::Click([int]($r.X + $r.Width * 0.8), [int]($r.Y + $r.Height / 2)); Start-Sleep 1
 (Shot "08-setup-gemini").Dispose()
 $h = [W]::FindWindowW("AirborneWindow", "Welcome to Airborne")
 $e = $null

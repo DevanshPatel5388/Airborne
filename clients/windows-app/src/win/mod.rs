@@ -457,7 +457,7 @@ impl Shell {
             while let Ok((name, why)) = self.checks.1.try_recv() {
                 self.app.keys = stored_keys();
                 self.app.key_note = why;
-                if self.app.settings.provider().name == name {
+                if self.app.settings.onboarded && self.app.settings.provider().name == name {
                     self.send(Cmd::Connect);
                 }
                 self.dirty = true;
@@ -600,7 +600,12 @@ impl Shell {
                         }
                     }
                 }
-                Act::Close(w) => self.close(w),
+                Act::Close(w) => {
+                    self.close(w);
+                    if w == "setup" && self.app.settings.onboarded {
+                        self.send(Cmd::Connect); // ready before the first request
+                    }
+                }
                 Act::Url(u) => sys::open_url(u),
                 Act::Copy(t) => sys::copy(self.main, &t),
                 Act::Speak(t) => self.voice.say(&t, self.app.settings.speak_rate),
@@ -612,7 +617,9 @@ impl Shell {
                     }
                     self.app.keys = stored_keys();
                     self.app.key_note = "Key removed.".into();
-                    self.send(Cmd::Connect);
+                    if self.app.settings.onboarded {
+                        self.send(Cmd::Connect);
+                    }
                 }
                 Act::Shortcuts => self.hotkeys(),
                 Act::StartAtLogin(on) => sys::start_at_login(on),

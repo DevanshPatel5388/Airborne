@@ -207,10 +207,10 @@ impl<H: Host> Worker<H> {
             Cmd::Settings(s) => {
                 let restart = s.brain_key() != self.settings.brain_key();
                 self.settings = *s;
-                if restart && self.task.is_none() {
-                    self.conn = None;
-                    self.brain = None;
-                    self.tell(Out::Brain("off", String::new()));
+                // A running brain follows the new model at once; a brain that
+                // was never started waits for the first request.
+                if restart && self.task.is_none() && self.brain.is_some() {
+                    let _ = self.ensure_brain();
                 }
             }
             Cmd::Connect => {
