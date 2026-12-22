@@ -213,14 +213,15 @@ def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
     assert '"%CLIENT%" --fake >nul 2>&1 && goto ready' in body
     probes = re.findall(r'"%CLIENT%"[^\n]*>nul', body)
     assert len(probes) == 2 and all("--fake" in p for p in probes), probes
-    # Says plainly, before anything, that the Windows preview does not act yet.
-    notice = START.index("It does not click or type yet.")
-    assert notice < START.index('"%CLIENT%"') and "plans each task and shows what it would do" in START
+    # Says plainly, before anything, that Drive moves the real mouse.
+    notice = START.index("Drive moves the real mouse and keyboard.")
+    assert notice < START.index('"%CLIENT%"')
     assert 'start "Airborne brain" /min "%HERE%airborne-brain.cmd" --only-named-hosted' in body
     # A typed task stays text: delayed expansion, quotes dropped, one argument.
     assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
-    assert '"!CLIENT!" --text "!TASK!"' in body
-    assert "--mode" not in body, "the Start menu entry runs in the client's default mode, dry-run"
+    assert '"!CLIENT!" --text "!TASK!" --mode "!MODE!"' in body
+    assert "--allow-drive" in body
+    assert "--confirm ask" in body
 
 
 _FAKE_CLIENT = r"""@echo off

@@ -427,7 +427,12 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                let approved = !self.stopped
+                    && match self.cfg.confirm {
+                        ConfirmPolicy::Approve => true,
+                        ConfirmPolicy::Deny => false,
+                        ConfirmPolicy::Ask => ask_confirm(&r.summary),
+                    };
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,
@@ -784,6 +789,20 @@ impl<T: Transport> Drop for Client<T> {
     fn drop(&mut self) {
         let _ = self.release_input();
     }
+}
+
+/// Ask once in the terminal. A closed stdin or any answer other than yes denies.
+fn ask_confirm(summary: &str) -> bool {
+    use std::io::{self, Write};
+    let mut out = io::stdout();
+    let _ = writeln!(out, "Airborne wants to: {summary}");
+    let _ = write!(out, "Allow this once? [y/N] ");
+    let _ = out.flush();
+    let mut line = String::new();
+    if io::stdin().read_line(&mut line).is_err() {
+        return false;
+    }
+    matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 #[cfg(test)]

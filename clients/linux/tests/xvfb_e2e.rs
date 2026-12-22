@@ -224,6 +224,8 @@ fn xvfb_end_to_end() {
             fake: false,
             seconds: 20,
             yes: false,
+            allow_drive: false,
+            confirm: "deny".into(),
         };
         assert!(real.monitor.is_some(), "the XInput2 monitor started");
         let monitor = airborne_linux::require_monitor(Mode::DryRun, real.monitor).unwrap();

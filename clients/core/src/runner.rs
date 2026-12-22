@@ -33,6 +33,10 @@ pub struct Args {
     /// Accept the recipients the run names without being asked (real runs
     /// ask in the terminal before the first frame).
     pub yes: bool,
+    /// Required with `--mode drive`. Drive moves the real mouse and keyboard.
+    pub allow_drive: bool,
+    /// `deny` (default), `ask`, or `approve`.
+    pub confirm: String,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -44,6 +48,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         fake: false,
         seconds: 30,
         yes: false,
+        allow_drive: false,
+        confirm: "deny".into(),
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -56,6 +62,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
+            "--allow-drive" => a.allow_drive = true,
+            "--confirm" => a.confirm = value()?,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -68,8 +76,11 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     // (Client::poll_user before every command); drive points and keys
     // refused outside the target in Private mode (keys::require_on_target).
     // All are built and tested with fakes; none has run on Windows yet.
-    if a.mode == Mode::Drive {
-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
+    if a.mode == Mode::Drive && !a.allow_drive {
+        return Err("drive mode moves the real mouse and keyboard: add --allow-drive".into());
+    }
+    if !matches!(a.confirm.as_str(), "deny" | "ask" | "approve") {
+        return Err("--confirm is deny, ask, or approve".into());
     }
     // Background acts only on a bound app, and only --private binds one: a full
     // screen session would answer every acting line with no_target_app (#1155).
@@ -82,7 +93,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--allow-drive] [--confirm deny|ask|approve]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -215,6 +226,12 @@ pub fn run_with_output(
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
+    cfg.drive_consent = a.mode == Mode::Drive && a.allow_drive;
+    cfg.confirm = match a.confirm.as_str() {
+        "ask" => crate::safety::ConfirmPolicy::Ask,
+        "approve" => crate::safety::ConfirmPolicy::Approve,
+        _ => crate::safety::ConfirmPolicy::Deny,
+    };
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
         let display = if cfg.platform.as_deref() == Some("windows") {
@@ -751,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_is_the_default_and_drive_is_refused() {
+    fn dry_run_is_the_default_and_drive_needs_consent() {
         let a = parse_args(&s(&["--fake", "--text", "hi"])).unwrap();
         assert_eq!(
             (a.mode, a.fake, a.brain.as_str()),
@@ -759,6 +776,9 @@ mod tests {
         );
         assert!(parse_args(&s(&["--text", "  "])).is_err());
         assert!(parse_args(&s(&["--mode", "drive"])).is_err());
+        assert!(parse_args(&s(&["--mode", "drive", "--allow-drive"])).is_ok());
+        assert!(parse_args(&s(&["--confirm", "ask"])).is_ok());
+        assert!(parse_args(&s(&["--confirm", "maybe"])).is_err());
         assert!(
             parse_args(&s(&["--mode", "background"]))
                 .unwrap_err()

@@ -9,8 +9,8 @@ title Airborne
 set "HERE=%~dp0"
 set "CLIENT=%HERE%bin\airborne-windows.exe"
 
-echo Windows preview: Airborne plans each task and shows what it would do.
-echo It does not click or type yet.
+echo Airborne for Windows. Dry-run plans only. Background and Drive act.
+echo Esc twice stops a task. Drive moves the real mouse and keyboard.
 echo.
 
 rem Is a brain answering? --fake: fake backends, so the check installs no
@@ -102,11 +102,32 @@ echo.
 set "TASK="
 set /p "TASK=What should Airborne do? "
 if not defined TASK goto ask
+set "MODE=dry-run"
+set /p "MODE=Mode [dry-run, background, guide, drive]: "
+if not defined MODE set "MODE=dry-run"
+set "APP="
+set "EXTRA=--confirm ask"
+if /i "%MODE%"=="background" (
+  set /p "APP=App executable, for example notepad: "
+  if not defined APP goto ask
+)
+if /i "%MODE%"=="drive" (
+  set "ALLOW="
+  set /p "ALLOW=Drive moves the real mouse and keyboard. Type YES to allow: "
+  if /i not "%ALLOW%"=="YES" goto ask
+  set "EXTRA=--confirm ask --allow-drive"
+)
 rem Delayed expansion keeps & | < > ^ in the task as text; quotes are dropped
 rem so the task stays one argument.
 setlocal EnableDelayedExpansion
 set "TASK=!TASK:"=!"
-"!CLIENT!" --text "!TASK!"
+set "MODE=!MODE:"=!"
+set "APP=!APP:"=!"
+if defined APP (
+  "!CLIENT!" --text "!TASK!" --mode "!MODE!" --private "!APP!" !EXTRA!
+) else (
+  "!CLIENT!" --text "!TASK!" --mode "!MODE!" !EXTRA!
+)
 endlocal
 echo.
 goto ask
