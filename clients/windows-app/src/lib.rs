@@ -8,3 +8,4 @@ pub mod paint;
 pub mod text;
 pub mod worker;
 pub mod model;
+pub mod pages;

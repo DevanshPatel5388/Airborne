@@ -66,7 +66,7 @@ pub fn disclosure(s: &Settings) -> String {
         let voice = if s.speech == "off" { "" } else { ", your voice" };
         format!(
             "Airborne sends your screen{voice} and the text of the app you are using to {}, while a task runs. \
-             Passwords, card numbers, codes and bank windows are blacked out first.",
+             Passwords, card numbers, codes and bank windows it recognizes are blacked out first.",
             list(&r)
         )
     };
