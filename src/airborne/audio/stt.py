@@ -259,6 +259,9 @@ class LocalWhisper(OpenAITranscription):
         return False  # a Whisper server on this Mac takes no key
 
     def _client(self) -> httpx.AsyncClient:
+        from ..privacy.net import check_url
+
+        check_url(self.base_url, purpose="ai")
         return httpx.AsyncClient(
             trust_env=False, follow_redirects=False, timeout=httpx.Timeout(self.timeout_s, connect=2.0)
         )

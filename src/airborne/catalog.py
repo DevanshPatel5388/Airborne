@@ -144,6 +144,9 @@ def fetch(url: str, transport: httpx.BaseTransport | None = None) -> Any:
     """GET the public model list. Only user-agent and accept headers are sent:
     no key, no cookie (a fresh client with no cookie jar shared with anything)."""
     # trust_env=False: no ~/.netrc credentials and no proxy auth from the environment.
+    from .privacy.net import check_url
+
+    check_url(url, purpose="download")
     with httpx.Client(
         timeout=TIMEOUT,
         transport=transport,

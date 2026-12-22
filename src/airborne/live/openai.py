@@ -113,6 +113,9 @@ class OpenAIRealtimeBackend:
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         url = self.url()
+        from ..privacy.net import check_url
+
+        check_url(url, purpose="ai")
         self._cm = connect(
             url,
             ssl=ssl.create_default_context(cafile=certifi.where()),

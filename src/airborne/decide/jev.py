@@ -89,6 +89,9 @@ class JevDecider:
         headers = {"Authorization": f"Bearer {key}"}
         if images and not self.openrouter:
             headers["TypeSafe-Danger-Zone-Images"] = "true"
+        from ..privacy.net import check_url
+
+        check_url(f"{self.base_url}/{path}", purpose="ai")
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
                 f"{self.base_url}/{path}",

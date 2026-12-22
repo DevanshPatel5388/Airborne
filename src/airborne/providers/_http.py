@@ -47,6 +47,10 @@ def _origin(url: str) -> str:
 
 def client(base_url: str = "") -> httpx.AsyncClient:
     """One pooled client per base URL and event loop so TLS sessions are reused."""
+    if base_url:
+        from ..privacy.net import check_url
+
+        check_url(base_url, purpose="ai")
     loop = asyncio.get_running_loop()
     entry = _clients.get(base_url)
     if entry is None or entry[0] is not loop or entry[1].is_closed:

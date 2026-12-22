@@ -174,6 +174,9 @@ class GeminiInteractionsBackend:
         return 0.0  # the keepalive never lets the session go idle
 
     async def _open(self) -> None:
+        from ..privacy.net import check_url
+
+        check_url(self.url, purpose="ai")
         ctx = ssl.create_default_context(cafile=certifi.where()) if self.url.startswith("wss://") else None
         self._cm = self._connect(
             self.url,

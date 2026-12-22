@@ -37,6 +37,9 @@ class OpenAIRealtime:
         self.timing = StreamTiming()
         key = self.api_key or os.environ["OPENAI_API_KEY"]
         url = self.base_url.replace("https://", "wss://", 1) + "/realtime?" + urlencode({"model": self.model})
+        from ..privacy.net import check_url
+
+        check_url(url, purpose="ai")
         async with connect(
             url,
             ssl=ssl.create_default_context(cafile=certifi.where()),

@@ -222,6 +222,10 @@ class DexterPointer:
             return await self._connect(self.url)
         from websockets.asyncio.client import connect
 
+        from ..privacy.net import check_url
+
+        check_url(self.url, purpose="ai")
+
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else None
         return await connect(
             self.url,

@@ -289,9 +289,11 @@ def install(
             try:
                 ok = any(p.is_file() and p.stat().st_size == size and save(read(p)) for p in sources)
                 if not ok:
-                    with client.stream(
-                        "GET", f"https://huggingface.co/{model.repo}/resolve/{model.revision}/{remote}"
-                    ) as resp:
+                    from ..privacy.net import check_url
+
+                    speech_url = f"https://huggingface.co/{model.repo}/resolve/{model.revision}/{remote}"
+                    check_url(speech_url, purpose="download")
+                    with client.stream("GET", speech_url) as resp:
                         resp.raise_for_status()
                         ok = save(resp.iter_bytes(CHUNK))
             except httpx.HTTPError as exc:

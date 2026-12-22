@@ -51,6 +51,9 @@ class OpenAIResponses:
         key = self.api_key or os.environ.get("OPENAI_API_KEY")
         if not key:
             raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
+        from ..privacy.net import check_url
+
+        check_url(f"{self.base_url}/responses", purpose="ai")
         async with httpx.AsyncClient(timeout=60) as client:
             async with client.stream(
                 "POST",

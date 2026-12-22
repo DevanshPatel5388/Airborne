@@ -93,6 +93,9 @@ class GeminiLiveBackend:
             system_instruction=system,
             tools=tools,
         )
+        from ..privacy.net import check_url
+
+        check_url(self.base_url, purpose="ai")
         await self.session.connect()
 
     @property

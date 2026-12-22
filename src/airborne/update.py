@@ -159,6 +159,9 @@ def _open(feed: Feed, url: str, accept: str, timeout: float):
     """GET `url`, following redirects only to allowed hosts. Returns (conn, response)."""
     for _ in range(MAX_REDIRECTS + 1):
         feed.check_url(url)
+        from .privacy.net import check_url
+
+        check_url(url, purpose="update")
         parts = urlsplit(url)
         if parts.scheme == "https":
             conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=timeout, context=_tls_context())
