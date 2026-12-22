@@ -1,0 +1,22 @@
+{
+  "hide": [
+    {"text": "card 4111 1111 1111 1111", "kind": "card", "secret": "4111 1111 1111 1111"},
+    {"text": "cvv 123 next to card 4111111111111111", "kind": "card", "secret": "123"},
+    {"text": "SIN 100 000 009", "kind": "sin", "secret": "100 000 009"},
+    {"text": "IBAN GB82 WEST 1234 5698 7654 32", "kind": "iban", "secret": "GB82 WEST 1234 5698 7654 32"},
+    {"text": "transit 12345 account number 1234567", "kind": "bank", "secret": "1234567"},
+    {"text": "password: hunter2", "kind": "password", "secret": "hunter2"},
+    {"text": "verification code 482913", "kind": "code", "secret": "482913"},
+    {"text": "key sk-abcdefghijklmnopqrstuvwxyz", "kind": "key", "secret": "sk-abcdefghijklmnopqrstuvwxyz"}
+  ],
+  "keep": [
+    "email Sam",
+    "open row 482913",
+    "call 416-555-0100",
+    "meet at 12 King Street",
+    "price 19.99 on 2026-12-22",
+    "order 482913 shipped",
+    "Wise advice is otherwise fine",
+    "visit Burbank tomorrow"
+  ]
+}
