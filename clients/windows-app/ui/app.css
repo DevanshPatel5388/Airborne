@@ -10,14 +10,19 @@
 --card:rgba(150,180,255,.075);--accent:#9DBBFF;--okText:#5BDDA6;--side:#0F1526;--pane:#141B2E;--rim:rgba(200,220,255,.13);--shadow:0 1px 2px rgba(0,0,0,.35);--opt:#1A2338;
 --fill:linear-gradient(100deg,#2450D6,#3A72FF 55%,#1383CC);--sky:linear-gradient(#060B22,#13225F 40%,#2A59C8 78%,#4DB6EA);--l1:#5C8DFF;--l2:#52D2F8;--l3:#9A8FFF}
 /* Windows blurs what is behind; these tints keep the words readable on it. */
-:root.glass{--surface:rgba(244,248,255,.6);--side:rgba(232,240,255,.34);--pane:rgba(248,251,255,.72);--card:rgba(255,255,255,.58);--raised:rgba(255,255,255,.86)}
-:root.dark.glass{--surface:rgba(12,18,36,.56);--side:rgba(8,13,28,.3);--pane:rgba(13,19,37,.66);--card:rgba(150,180,255,.085);--raised:rgba(160,188,255,.17)}
+:root.glass{--surface:rgba(244,248,255,.6);--side:rgba(214,228,255,.5);--pane:rgba(248,251,255,.72);--card:rgba(255,255,255,.58);--raised:rgba(255,255,255,.86)}
+:root.dark.glass{--surface:rgba(12,18,38,.64);--side:rgba(8,14,34,.54);--pane:rgba(13,19,38,.74);--card:rgba(150,180,255,.085);--raised:rgba(160,188,255,.17)}
 [data-tone=hold]{--l1:#F2A600;--l2:#FFD36B;--l3:#F2A600}
 [data-tone=bad]{--l1:#E3365A;--l2:#FF8AA1;--l3:#E3365A}
 [data-tone=off]{--l1:#8C99B5;--l2:#B9C4DA;--l3:#8C99B5}
 *{box-sizing:border-box;margin:0;padding:0}
 :root:not(.glass){background:var(--surface)}
 html,body{height:100%;overflow:hidden}
+:root{color-scheme:light}:root.dark{color-scheme:dark}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line2);border-radius:5px;border:3px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background-color:var(--ink3)}
+::-webkit-scrollbar-button,::-webkit-scrollbar-corner{display:none}
 body{font:13px/1.35 "Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;color:var(--ink);background:transparent;user-select:none;cursor:default;-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit;background:none;border:0;outline:0}
 button{cursor:default}

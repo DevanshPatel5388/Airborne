@@ -555,6 +555,7 @@ impl Shell {
                 if let Some(w) = self.web(id) {
                     w.fit(h);
                 }
+                self.above();
                 return;
             }
             "hide" => return self.close("panel"),
@@ -580,6 +581,12 @@ impl Shell {
         if look {
             self.look();
         }
+    }
+
+    /// He and what he says stay above our own windows.
+    fn above(&self) {
+        self.ink.raise();
+        self.keshav.raise();
     }
 
     /// Light or dark, glass or solid, as Windows and the settings say now.
@@ -708,8 +715,7 @@ impl Shell {
             w.state(&state);
             w.show(extra);
         }
-        self.ink.raise();
-        self.keshav.raise(); // he stays above the panel
+        self.above();
         Ok(())
     }
 
@@ -951,6 +957,9 @@ impl Shell {
         if self.looked.elapsed() > Duration::from_millis(200) {
             self.looked = Instant::now();
             self.follow_front();
+            if self.webs.iter().any(|w| w.name == "panel" && w.visible()) {
+                self.above(); // a click on the panel had put it in front
+            }
         }
         // The talk keys are up as soon as either of them is.
         if self.talk_held {
