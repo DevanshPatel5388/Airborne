@@ -11,6 +11,7 @@ pub mod consent;
 pub mod disclosure;
 pub mod fakes;
 pub mod hide;
+pub mod mask;
 pub mod lines;
 pub mod media;
 pub mod owner;

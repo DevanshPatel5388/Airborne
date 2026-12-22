@@ -1,6 +1,5 @@
 //! Same sensitive-text cases as `src/airborne/privacy/cases.json`.
 
-use std::path::PathBuf;
 
 fn luhn_ok(digits: &str) -> bool {
     if !(13..=19).contains(&digits.len()) || !digits.chars().all(|c| c.is_ascii_digit()) {
@@ -75,8 +74,8 @@ pub fn hide_text(text: &str) -> String {
 }
 
 #[cfg(test)]
-fn cases_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/airborne/privacy/cases.json")
+fn cases_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/airborne/privacy/cases.json")
 }
 
 #[cfg(test)]
