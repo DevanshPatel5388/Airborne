@@ -38,7 +38,10 @@ class Telemetry:
     def event(self, type_: str, **fields: Any) -> None:
         if not self._fh:
             return
-        rec = {"t": round(self.clock.now(), 4), "type": type_, **fields}
+        from .privacy.text import hide_text
+
+        clean = {key: hide_text(value) if isinstance(value, str) else value for key, value in fields.items()}
+        rec = {"t": round(self.clock.now(), 4), "type": type_, **clean}
         self._fh.write(json.dumps(rec, default=str) + "\n")
         self._fh.flush()
 

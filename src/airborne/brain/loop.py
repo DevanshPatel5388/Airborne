@@ -1796,6 +1796,11 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
+        from ..privacy.text import task_has_private_data
+
+        if task_has_private_data(self.task):
+            self.print("This task contains private data. Type that part yourself.")
+            return 0, True
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "

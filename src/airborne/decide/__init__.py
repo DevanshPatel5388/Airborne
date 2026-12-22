@@ -53,4 +53,6 @@ def get_decider(spec: str, config: Config | None = None) -> Decider:
         module = importlib.import_module(f"{__name__}.{mod_name}")
     except ModuleNotFoundError as exc:
         raise ConfigError(f"decider {kind!r} is not available in this build ({exc.name})") from exc
-    return instantiate(module, "Decider", rest, config)
+    from ..privacy.filter import FilteredDecider
+
+    return FilteredDecider(instantiate(module, "Decider", rest, config))
