@@ -91,11 +91,15 @@ jobs:
           $p = Start-Process msiexec.exe -ArgumentList "/i", "`"$msi`"", "/qn", "/norestart" -Wait -PassThru
           if ($p.ExitCode -notin 0, 3010) { throw "msiexec: $($p.ExitCode)" }
           # A second build of the same version must replace it, not sit beside it.
+          $dir = "$env:ProgramFiles\Airborne"
+          $had = @(Get-ChildItem $dir -Recurse -File | ForEach-Object { $_.FullName })
           Rename-Item $msi "first.msi"
           clients/windows/packaging/build-msi.ps1 -HostPython python
           $p = Start-Process msiexec.exe -ArgumentList "/i", "`"$msi`"", "/qn", "/norestart" -Wait -PassThru
           if ($p.ExitCode -notin 0, 3010) { throw "msiexec, second build: $($p.ExitCode)" }
           $n = @(Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties["DisplayName"] -and $_.DisplayName -eq "Airborne" }).Count
+          $lost = @($had | Where-Object { -not (Test-Path -LiteralPath $_) })
+          if ($lost.Count) { throw "$($lost.Count) files were lost: $($lost[0..5] -join ', ')" }
           if ($n -ne 1) { throw "$n copies of Airborne are installed" }
           clients/windows-app/tests/smoke.ps1 -Exe "$env:ProgramFiles\Airborne\bin\Airborne.exe" -Out shots
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

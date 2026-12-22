@@ -41,7 +41,9 @@ def test_the_package_keeps_its_identity():
     # The same upgrade code, so a new MSI upgrades the v0.2.0 one in place.
     assert pkg.get("UpgradeCode") == "8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
     assert pkg.get("Scope") == "perMachine" and pkg.get("Name") == pkg.get("Manufacturer") == "Airborne"
-    assert pkg.find(f"{W}MajorUpgrade") is not None
+    assert pkg.find(f"{W}MajorUpgrade").get("AllowSameVersionUpgrades") == "yes"
+    # Without it, replacing an install loses files that did not change.
+    assert {p.get("Id"): p.get("Value") for p in pkg.findall(f"{W}Property")}["REINSTALLMODE"] == "amus"
 
 
 def test_a_start_menu_entry_opens_the_app():
@@ -147,7 +149,7 @@ def test_airborne_wxs_defines_nothing_wixui_minimal_defines():
     # SetProperty is a custom action named Set<Id>; the property it sets is not defined.
     clashes = {kind: ours[kind] & WIXUI_MINIMAL_502[kind] for kind in ours}
     assert not any(clashes.values()), clashes
-    assert ours["Property"] == {"ARPURLINFOABOUT", "ARPHELPLINK", "ARPPRODUCTICON"}, "the check sees our properties"
+    assert ours["Property"] == {"ARPURLINFOABOUT", "ARPHELPLINK", "ARPPRODUCTICON", "REINSTALLMODE"}, "the check sees our properties"
 
 
 def test_the_build_pins_the_ui_extension_and_passes_the_license():

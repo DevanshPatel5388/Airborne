@@ -22,6 +22,10 @@
       Compressed="yes">
     <!-- A new build of the same version replaces the installed one, too. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Airborne is already installed." />
+    <!-- Copy every file, always. By default Windows skips a file whose version
+         is already there, then removes it with the old install: replacing an
+         install left the bundled Python without its unchanged DLLs. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Apps and features: links. No Modify button (there is one feature):
