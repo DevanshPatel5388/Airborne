@@ -1,7 +1,9 @@
 Airborne
-Copyright (c) 2026 Devansh Patel
 
-This product is a fresh implementation. No third-party source or assets are
-included in this tree.
+This tree is the MIT-licensed Freefall project
+(https://github.com/walidboulanouar/freefall), renamed to Airborne.
+The original copyright notice is kept in LICENSE.
 
-Inspired by the open-source Freefall project (MIT).
+Product name, command name, and app name are Airborne.
+The UI, features, and behaviour are the Freefall 0.3.0 source.
+Bundled screenshots and logos still show the original Freefall artwork.

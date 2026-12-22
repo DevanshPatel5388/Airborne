@@ -1,68 +1,87 @@
-# Airborne protocol (version 1)
+# Airborne protocol
 
-Brain and shell talk over a local-only WebSocket bound to `127.0.0.1` on a
-random high port. Every session starts with a shared auth token that never
-leaves the machine.
+`airborne-protocol.v1.json` is the client-brain wire contract as JSON Schema
+(draft 2020-12). One WebSocket per session at `ws://127.0.0.1:8765/v1/session`.
+Each text frame is one JSON envelope `{type, id, session, ts, data}` and
+validates against the schema; binary frames carry media with a 13-byte header
+(`x-media`).
 
-Messages are JSON objects with this envelope:
+## What the file holds
 
-```json
-{
-  "v": 1,
-  "type": "hello",
-  "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
-  "ts": 1766330000.123,
-  "payload": {}
-}
-```
+- `$defs/Envelope`: the envelope, the list of event types, and which `data`
+  schema each type uses. Brain frames always carry `id`, `session` and `ts`.
+- One `$defs` entry per payload, with `x-events` (the event names that use it),
+  `x-direction` (`client-to-brain` or `brain-to-client`), `x-swift` (the
+  Swift type) and `examples`.
+- `x-media`, `x-modes` (`dry-run` is the default), `x-capabilities`,
+  `x-client-errors` and `x-observed-via`: the enumerations clients share.
+- `x-draw`: drawing on screen (shapes, ink, the answer card): the lines, options,
+  limits and user controls. The macOS client implements it; Windows and Linux
+  are marked TODO there and do not send the `draw` capability yet.
 
-| Field | Meaning |
-| --- | --- |
-| `v` | Protocol version. Must be `1` for this document. |
-| `type` | Message name from the table below. |
-| `id` | Unique id for this message. |
-| `ts` | Unix timestamp in seconds. |
-| `payload` | Type-specific object. See `schema.json`. |
+Unknown fields are rejected (`additionalProperties: false`), so a field added
+on one side and not here fails the tests.
 
-## Transport rules
+## Who checks it
 
-- Bind address is loopback only (`127.0.0.1` or `::1`).
-- The shell rejects a connection that does not present the session token.
-- Pause, resume, and Esc-twice stop live in the shell process so they still
-  work if the brain hangs.
-- While paused, the shell sends no frames and no audio.
+| Implementation | Test |
+|---|---|
+| Python brain | `tests/test_protocol_spec.py`: the events the brain receives and emits match the spec, emitted keyword fields are known, every frame of a fake dry-run session validates, the media header and modes match |
+| Swift client | `tests/test_protocol_spec.py` reads `Protocol.swift` (events, fields, JSON types, what may be null); `ProtocolSpecTests.swift` decodes every example into the Swift types |
+| Rust clients | `clients/core/tests/spec.rs`: events, media header, modes, client payload keys, brain examples parse |
+| Rust brain | `clients/protocol/tests/spec.rs`: every client example decodes for each of its events, every payload accepts all of its schema's properties and rejects unknown ones |
 
-## Message types
+`make test-protocol` runs all four.
 
-| Type | Direction | Purpose |
-| --- | --- | --- |
-| `hello` | shell → brain | Authenticate and announce role, OS, and protocol version. |
-| `hello_ok` | brain → shell | Accept the session. |
-| `hello_deny` | brain → shell | Reject the session. |
-| `pause` | either | Enter PAUSED. Capture and mic stop in the shell. |
-| `resume` | either | Leave PAUSED. |
-| `stop` | either | Cancel the current task and release held keys. |
-| `frame` | shell → brain | One changed, downscaled JPEG frame after local privacy filtering. |
-| `audio` | shell → brain | Push-to-talk audio chunk. Omitted while paused. |
-| `transcript` | brain → shell | Speech-to-text result. |
-| `user_text` | shell → brain | Typed request from the tray or overlay. |
-| `command` | brain → shell | One executor line (`click`, `type`, `press`, `scroll`, `open`, `say`, `done`). |
-| `command_result` | shell → brain | Outcome of one command. |
-| `state` | brain → shell | Companion state: `idle`, `listening`, `thinking`, `working`, `paused`, `error`, `done`. |
-| `confirm` | brain → shell | Ask before send, delete, pay, post, or credential-adjacent actions. |
-| `confirm_reply` | shell → brain | User answer to a confirm prompt. |
-| `budget` | brain → shell | Live request counters, or a per-task request-cap stop. |
-| `error` | either | Recoverable or fatal error text with secrets already scrubbed. |
+## Changing the protocol
 
-## Command lines
+1. Edit the schema first, with an example for any new payload.
+2. Update the brain, the Swift client and `clients/protocol/src/` (`lib.rs`
+   for the clients, `brain.rs` for what the brain receives).
+3. `make test-protocol`. A new optional field keeps v1; removing or renaming a
+   field, or changing what a field means, needs v2 at a new path.
 
-The planner writes one command per line. The shell executes a line only after
-the safety gate classifies it. Instant commands skip the planner and still
-pass the same gate.
+## Rules every client keeps
 
-Coordinates are screenshot pixels. The executor maps them to screen points.
+- Dry-run is the default mode: plan every event, post nothing.
+- Guide mode never acts: the client itself refuses every input-posting line
+  (click, press, type, element lines) in a guide session, whatever the brain sends.
+- `session.create.platform` (`macos`, `windows`, `linux`; absent: the brain
+  assumes its own OS) tells the brain which keyboard to plan for: ctrl
+  shortcuts on Windows and Linux, where `cmd` is the Windows or Super key.
+- Full-screen capture is the default; Private mode binds to one app instance
+  (pid plus start time) and fails closed (no window, no frame; a foreign frame
+  or a reused pid stops capture for good).
+- Accessibility reads only the bound target. Secure text fields and everything
+  under them are never read or listed. Another app's name never goes to the
+  brain (`client.state.frontmost_app` is the target's name or null).
+- Esc twice stops everything (`computer.input.nack` with scope `escape`). A client
+  that draws clears its drawings on one Esc and says so (`draw.event` cleared).
+- Drawings never post input and are never drawn over a password field.
+- A client without UI denies every `confirm.request`.
+- The brain listens on loopback only unless the user opts into a remote brain.
 
-## Versioning
+## Saved routines
 
-`protocol/VERSION` holds the integer version. A peer that sees a different
-`v` must send `hello_deny` and close the socket.
+A client that owns local routines advertises `routines` in `session.create`.
+Wait for `session.created.routines == true` before sending `routines.set`.
+That message replaces the named plans in this session only. An empty list
+clears them. Registration never starts a task or reads another client's files.
+
+In Private mode, the last `task.updated` for a successful, user-started
+planner task can include a `routine` candidate. Offer it for review before
+saving. A done status alone is insufficient. Each step names a role and
+label, or explicitly returns control to the planner. A search step references
+a one-based word in the original request. No element numbers, coordinates,
+field values or raw typing commands belong in a routine. A single left click
+can become a press on the named element under it. For other gestures the
+element, when known, is only a hint for the planner.
+
+The user can type or say `run <name>` in the same target app. An explicit Run
+button sets `input.text.append.routine_only` to reject a missing routine
+instead of treating the stale name as a new request. A unique,
+enabled target in the current table goes through normal safety checks,
+confirmation and client acknowledgment. An unresolved step passes the
+original request and progress to the configured planner. A denial, a stop
+or an uncertain acknowledgment ends the run. Guide never acts. Clients
+without this capability keep the ordinary task flow.

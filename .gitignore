@@ -1,39 +1,18 @@
-# Python
 .venv/
-venv/
+.venv-airborne/
 __pycache__/
-*.py[cod]
-*.egg-info/
-.pytest_cache/
-.ruff_cache/
-.mypy_cache/
-dist/
-build/
-*.egg
-
-# Local runtime data, logs, and secrets
+*.pyc
 .env
 .env.*
 !.env.example
-config.local.toml
-*.pem
-*.key
-secrets/
-logs/
-*.jsonl
-data/
-.airborne/
-
-# Eval reports are written to the local data folder. Keep the repo folder.
-evals/reports/*
-!evals/reports/.gitkeep
-
-# OS
-Thumbs.db
-Desktop.ini
+*.log
+runs/
+.scratch/
+.tools/
+clients/windows/packaging/out/
 .DS_Store
-
-# Editors
-.idea/
-.vscode/
-*.swp
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+*.sqlite
