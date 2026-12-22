@@ -64,3 +64,36 @@ jobs:
             $t = [Convert]::ToBase64String($m.ToArray())
             for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIC $($f.BaseName) " + $t.Substring($i, [Math]::Min(8000, $t.Length - $i)) }
           }
+
+  # The installer a user gets: built, installed, used on the desktop, and only
+  # then kept as a download of this run. Not signed and not published.
+  installer:
+    name: installer
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Build
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --no-self-update
+          rustup default $env:RUST_TOOLCHAIN
+          clients/windows/packaging/build-msi.ps1 -HostPython python
+      - name: Install and use it
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem clients/windows/packaging/out -Filter "Airborne-*-x64.msi").FullName
+          $p = Start-Process msiexec.exe -ArgumentList "/i", "`"$msi`"", "/qn", "/norestart" -Wait -PassThru
+          if ($p.ExitCode -notin 0, 3010) { throw "msiexec: $($p.ExitCode)" }
+          clients/windows-app/tests/smoke.ps1 -Exe "$env:ProgramFiles\Airborne\bin\Airborne.exe" -Out shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: Airborne-installer
+          path: clients/windows/packaging/out/Airborne-*-x64.msi
+          if-no-files-found: error
+          retention-days: 90

@@ -69,14 +69,11 @@ try {
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\airborne-windows.exe") -Destination (Join-Path $Stage "bin")
 & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\airborne-windows.exe")
 if ($LASTEXITCODE -ne 0) { throw "the client needs a Visual C++ runtime DLL (see above)" }
-# The app the Start menu opens, and its icon (drawn by the app itself).
+# The app the Start menu opens.
 $App = Join-Path $Stage "bin\Airborne.exe"
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\Airborne.exe") -Destination $App
 & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports $App
 if ($LASTEXITCODE -ne 0) { throw "the app needs a Visual C++ runtime DLL (see above)" }
-$Icon = Join-Path $Out "airborne.ico"
-Start-Process -FilePath $App -ArgumentList "--write-icon", "`"$Icon`"" -Wait
-if (-not (Test-Path -LiteralPath $Icon)) { throw "the app did not write its icon" }
 
 Write-Host "2/4 python.org embeddable Python $PythonVersion, checked and signed"
 $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
@@ -302,6 +299,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $Tools "wix.exe"))) {
   if ($LASTEXITCODE -ne 0) { throw "cannot install WiX $WixVersion" }
 }
 $Wix = Join-Path $Tools "wix.exe"
+# The Start menu icon, drawn by the app itself.
+$Icon = Join-Path $Out "airborne.ico"
+Start-Process -FilePath $App -ArgumentList "--write-icon", "`"$Icon`"" -Wait
+if (-not (Test-Path -LiteralPath $Icon)) { throw "the app did not write its icon" }
 $Msi = Join-Path $Out "Airborne-$Version-x64.msi"
 # The UI extension (license, progress and last pages), pinned to the WiX
 # version, in a cache under out\ (wix reads .wix\extensions in the current

@@ -180,10 +180,16 @@ $null = Until "setup opens" 30 { Seen "Welcome to Airborne" }
 Start-Sleep 2; (Shot "08-setup").Dispose()
 $null = Button "Welcome to Airborne" "Gemini Recommended Free Google key. Best at reading screens."
 Start-Sleep 1
+(Shot "08-setup-gemini").Dispose()
 $h = [W]::FindWindowW("AirborneWindow", "Welcome to Airborne")
 $e = $null
-$c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), "Gemini key"
-$e = [System.Windows.Automation.AutomationElement]::FromHandle($h).FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+$c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Edit)
+for ($i = 0; $i -lt 30 -and -not $e; $i++) {
+  $all = @([System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll([System.Windows.Automation.TreeScope]::Descendants, $c))
+  $e = $all | Where-Object { $_.Current.Name -like "*Gemini key*" } | Select-Object -First 1
+  Start-Sleep -Milliseconds 200
+}
+if (-not $e) { Write-Host "fields: $(@($all | ForEach-Object { $_.Current.Name }) -join ' | ')" }
 if ($e) {
   $e.SetFocus(); Start-Sleep -Milliseconds 300
   [System.Windows.Forms.SendKeys]::SendWait("not-a-real-key-0000{ENTER}"); Start-Sleep 6
