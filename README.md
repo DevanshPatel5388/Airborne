@@ -1,5 +1,3 @@
-Airborne cannot see whether a Google project has billing turned on. While `free_only` is on, only free providers are used. Pricing: https://ai.google.dev/gemini-api/docs/pricing
-
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/airborne-logo-dark.png">
@@ -557,7 +555,7 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 
 **The app says it cannot find its brain.** Run `make app` in the Airborne folder (it records where the brain lives), then click Retry. `make doctor` explains anything else that is missing.
 
-**Windows from this checkout.** On Windows 11, install Python 3.12 and Rust, then run `powershell -ExecutionPolicy Bypass -File .\scripts\windows-start.ps1`. The first start builds `airborne-windows`. Dry-run plans only. Background needs the app executable, for example `notepad`. Drive asks you to type YES, then moves the real mouse and keyboard. Confirmations ask in the terminal. Esc twice stops a task. The demo planner needs no key.
+**Windows from this checkout.** On Windows 11, install Python 3.12 and Rust, then run `powershell -ExecutionPolicy Bypass -File .\scripts\windows-start.ps1`. The first start builds `airborne-windows`. Dry-run plans only. Background needs the app executable, for example `notepad`. Drive asks you to type YES, then moves the real mouse and keyboard. Confirmations ask in the terminal. Esc twice stops a task. The demo planner needs no key; set `GEMINI_API_KEY` before starting for a real one. Only free models are used unless your config file says `free_only = false`; Airborne cannot see whether your Google project has billing turned on. Private data is blacked out before a picture is sent ([SECURITY.md](SECURITY.md)).
 
 **Windows or Linux?** Yes, in preview. Next to the Mac app, v0.3.0 ships a Windows installer (an MSI, not signed yet) and a Linux AppImage (X11 and Wayland), on the [releases page](https://github.com/DevanshPatel5388/Airborne/releases/latest). On both, nothing is captured or sent before you agree to the services named. Both still need more testing on real machines, so expect rough edges and please report what you find.
 
