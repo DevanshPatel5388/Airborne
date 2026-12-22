@@ -1093,7 +1093,11 @@ impl Shell {
                 };
                 c.buddy(b, now);
                 self.pill = c.pill(b, now);
-                c.bubble(b, now, flip);
+                // The open panel shows the same words; he would cover them.
+                let told = self.webs.iter().any(|w| w.name == "panel" && w.visible());
+                if !told || self.app.settings.mode == "guide" {
+                    c.bubble(b, now, flip);
+                }
                 self.keshav.show(&c.px, (left as i32, top as i32));
             }
         }
