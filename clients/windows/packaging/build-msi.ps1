@@ -290,6 +290,11 @@ $Unsigned = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Where-Object $P
 Write-Host "not signed ($($Unsigned.Count)):"
 $Unsigned | ForEach-Object { Write-Host "  $($_.FullName.Substring($Stage.Length + 1))" }
 
+# The Start menu icon, drawn by the app itself.
+$Icon = Join-Path $Out "airborne.ico"
+Start-Process -FilePath $App -ArgumentList "--write-icon", "`"$Icon`"" -Wait
+if (-not (Test-Path -LiteralPath $Icon)) { throw "the app did not write its icon" }
+
 Write-Host "4/4 MSI (WiX $WixVersion)"
 # Keep each pin in its own directory so changing -WixVersion or building
 # another release cannot silently reuse the previous wix.exe.
@@ -299,10 +304,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $Tools "wix.exe"))) {
   if ($LASTEXITCODE -ne 0) { throw "cannot install WiX $WixVersion" }
 }
 $Wix = Join-Path $Tools "wix.exe"
-# The Start menu icon, drawn by the app itself.
-$Icon = Join-Path $Out "airborne.ico"
-Start-Process -FilePath $App -ArgumentList "--write-icon", "`"$Icon`"" -Wait
-if (-not (Test-Path -LiteralPath $Icon)) { throw "the app did not write its icon" }
 $Msi = Join-Path $Out "Airborne-$Version-x64.msi"
 # The UI extension (license, progress and last pages), pinned to the WiX
 # version, in a cache under out\ (wix reads .wix\extensions in the current
