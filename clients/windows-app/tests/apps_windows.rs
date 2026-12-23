@@ -40,4 +40,7 @@ fn notepad_opens_behind_and_takes_text() {
         text: "hello there".into(),
     }];
     b.input.post(&keys, Mode::Background, Some(app)).unwrap();
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &app.pid.to_string(), "/F"])
+        .status();
 }
