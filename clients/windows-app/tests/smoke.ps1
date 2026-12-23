@@ -110,7 +110,7 @@ function Ask($text) {
   if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); $null = Until "the panel is back" 5 { Seen "Airborne" }; Start-Sleep -Milliseconds 600 }
   [System.Windows.Forms.SendKeys]::SendWait("$text{ENTER}")
 }
-function Note-Window { Get-Process notepad | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1 }
+function Note-Window { Get-Process notepad -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1 }
 function First-Line {
   # The edit control's first visible line: did it really scroll?
   $root = [System.Windows.Automation.AutomationElement]::FromHandle((Note-Window).MainWindowHandle)

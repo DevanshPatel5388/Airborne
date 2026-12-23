@@ -455,8 +455,17 @@ impl Capture for WinCapture {
         let live: Vec<isize> = wanted.iter().map(|(h, _, _)| *h).collect();
         self.streams.retain(|k, _| *k < 0 || live.contains(k));
         let mut images: Vec<(Bgra, [f64; 4], [f64; 4])> = Vec::new();
+        let mut failed = None;
         for (hwnd, rect, part) in wanted {
-            let img = self.window_image(hwnd)?.clone();
+            // A window Windows cannot capture (some popups) is left out; the
+            // app's others still show.
+            let img = match self.window_image(hwnd) {
+                Ok(i) => i.clone(),
+                Err(e) => {
+                    failed.get_or_insert(e);
+                    continue;
+                }
+            };
             // Checked again after the read: a Store frame can be handed to
             // another app between the check above and the capture. Its pixels
             // are dropped, never composited.
@@ -468,7 +477,7 @@ impl Capture for WinCapture {
             images.push((img, rect, part));
         }
         if images.is_empty() {
-            return Err("capture: no window of the target app on screen".into());
+            return Err(failed.unwrap_or_else(|| "capture: no window of the target app on screen".into()));
         }
         let layers: Vec<Layer> = images
             .iter()
