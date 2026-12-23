@@ -458,6 +458,22 @@ fn brightness(jpeg: &[u8], name: &str, boxes: &[[i32; 4]]) -> Vec<f64> {
         .collect()
 }
 
+fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let n = c.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - c.len()));
+        for i in 0..4 {
+            out.push(if i <= c.len() {
+                T[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
 /// The picture that would be sent, with private data on the real screen.
 #[test]
 fn private_data_is_black_in_the_picture_and_the_rest_is_not() {
@@ -502,6 +518,13 @@ fn private_data_is_black_in_the_picture_and_the_rest_is_not() {
             ],
         );
         eprintln!("masking e2e: brightness {seen:?}");
+        if seen[..4].iter().any(|b| *b >= 25.0) || seen[4..].iter().any(|b| *b <= 120.0) {
+            // The test's own desktop and invented data: show what it was.
+            let text = base64(&f.jpeg);
+            for part in text.as_bytes().chunks(8000) {
+                eprintln!("PIC masked-{n} {}", String::from_utf8_lossy(part));
+            }
+        }
         for (i, what) in ["password", "card number", "code", "bank window"].iter().enumerate() {
             assert!(seen[i] < 25.0, "frame {n}: the {what} is visible ({})", seen[i]);
         }
