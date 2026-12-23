@@ -29,6 +29,8 @@ use crate::winlist::{self, FOLDER_CLASSES};
 /// Slow apps show their first window after several seconds.
 const LAUNCH: Duration = Duration::from_secs(15);
 
+/// How long it gets to put its own focus in place.
+const FIRST_FOCUS: Duration = Duration::from_millis(250);
 /// How long a new app gets to take the front before Background goes on.
 const SETTLE: Duration = Duration::from_millis(500);
 
@@ -297,6 +299,9 @@ pub fn poll(p: &mut Pending) -> Option<Result<Opened, String>> {
                 let front = probe::hwnd(p.front);
                 if p.front != 0 && now != front {
                     bring(front);
+                }
+                if shown.elapsed() < FIRST_FOCUS {
+                    return None; // its own controls take the focus now
                 }
             } else if shown.elapsed() < SETTLE {
                 return None; // it may still take the front

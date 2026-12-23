@@ -391,9 +391,9 @@ RECOVERY_HINTS = {
     "and ask the user to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
-# After an `open` the client followed, it waited for the new window to settle
-# before it answered, so a shorter wait is enough.
-FOLLOWED_REPORT_LAG_S = 0.2
+# After an `open` the client followed: it answered only once the new window had
+# settled, so every report that names that command (`after_cmd`) is late enough.
+FOLLOWED_REPORT_LAG_S = 0.0
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 
