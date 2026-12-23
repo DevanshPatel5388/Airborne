@@ -148,6 +148,8 @@ pub struct Client<T: Transport> {
     wake: Option<Instant>,
     /// The `open` at the front of the queue, while its window has not shown.
     opening: Option<String>,
+    /// `open` moved the session and no picture of the new app went out yet.
+    moved: bool,
     /// Results not sent yet.
     finished: Vec<CommandResult>,
     stopped: bool,
@@ -195,6 +197,7 @@ impl<T: Transport> Client<T> {
             queue: VecDeque::new(),
             wake: None,
             opening: None,
+            moved: false,
             finished: Vec::new(),
             stopped: false,
             monitor: None,
@@ -645,7 +648,12 @@ impl<T: Transport> Client<T> {
             self.finished.push(result);
             self.queue.pop_front();
         }
-        self.send_results()
+        self.send_results()?;
+        if std::mem::take(&mut self.moved) {
+            // The brain plans on in the new app: show it without delay.
+            self.capture_once()?;
+        }
+        Ok(())
     }
 
     fn send_results(&mut self) -> Result<(), String> {
@@ -699,12 +707,15 @@ impl<T: Transport> Client<T> {
             return Ok(json!({ "via": "hid-events", "released": released }));
         }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
-        let mapping = self
-            .frames
-            .iter()
-            .find(|(s, _)| *s == seq)
-            .map(|(_, m)| *m)
-            .ok_or("no_frame_mapping")?;
+        let planned = self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m);
+        // Keys go to the app, not to a place in a picture: after `open` moved
+        // the session they need none of the new app.
+        let nowhere = Mapping {
+            region: [0.0, 0.0, 1.0, 1.0],
+            frame: [1, 1],
+        };
+        let keys = self.cfg.follow && matches!(line, Line::Type { .. } | Line::Press { .. });
+        let mapping = planned.or(keys.then_some(nowhere)).ok_or("no_frame_mapping")?;
         let events = plan::plan(&line, &mapping)?;
         if self.cfg.mode == Mode::DryRun {
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
@@ -868,6 +879,7 @@ impl<T: Transport> Client<T> {
                 binding: app,
                 name: o.name.clone(),
             });
+            self.moved = true;
         }
         let CaptureScope::Private { name, .. } = &self.cfg.scope else {
             return Err("open_failed: no window".into());

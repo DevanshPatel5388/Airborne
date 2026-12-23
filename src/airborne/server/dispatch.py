@@ -384,6 +384,8 @@ RECOVERY_HINTS = {
     "in an app that is already open.",
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say what you need them to share.",
+    "no_frame_mapping": "the app you see changed since that screenshot, so nothing was clicked. Use the positions "
+    "in the screenshot you have now.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
@@ -580,7 +582,8 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                self.killswitch.trigger("command failed or denied")
+                why = f" ({error[:120]})" if isinstance(error, str) and error.isprintable() else ""
+                self.killswitch.trigger("command failed or denied" + why)
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:

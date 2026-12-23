@@ -1122,6 +1122,7 @@ fn open_moves_a_background_session_to_that_app_and_only_that_app() {
     // A point of the old app's picture never lands in the new one.
     assert_eq!(r[1]["error"], json!("no_frame_mapping"));
     assert!(h.posted.borrow().is_empty());
+    brain.expect("media"); // the new app is shown at once
     assert_eq!(*h.moved.borrow(), vec![OTHER]);
     assert_eq!(c.cfg.scope.binding(), Some(OTHER));
     assert!(c.capture_once().unwrap(), "{:?}", c.log);
@@ -1243,4 +1244,19 @@ fn last_state(brain: &mut Brain) -> Option<Value> {
         }
     }
     seen
+}
+
+#[test]
+fn text_in_the_same_turn_follows_the_app_that_was_opened() {
+    let (mut c, mut brain, h, _) = opening(Mode::Background, true, true);
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            line("c1", "open \"Notepad\"", Mode::Background),
+            line("c2", "type \"hi\"", Mode::Background)
+        ]),
+    );
+    assert!(r[1]["ok"] == true, "{r:?}");
+    assert!(!h.posted.borrow().is_empty());
 }
