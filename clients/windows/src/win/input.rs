@@ -91,11 +91,15 @@ pub(super) fn focus_window(target: TargetBinding) -> Result<HWND, String> {
             cbSize: size_of::<GUITHREADINFO>() as u32,
             ..Default::default()
         };
-        let candidates = if GetGUIThreadInfo(thread, &mut gui).is_ok() {
-            [gui.hwndFocus, gui.hwndCaret, editor(top), gui.hwndActive].map(|h| h.0 as isize)
+        let known = GetGUIThreadInfo(thread, &mut gui).is_ok();
+        let gui = if known { gui } else { GUITHREADINFO::default() };
+        // A window that names itself as the focus has given it to no control.
+        let focus = if gui.hwndFocus == top {
+            HWND::default()
         } else {
-            [0, 0, editor(top).0 as isize, 0]
+            gui.hwndFocus
         };
+        let candidates = [focus, gui.hwndCaret, editor(top), gui.hwndFocus, gui.hwndActive].map(|h| h.0 as isize);
         let h = probe::hwnd(winlist::first_window(&candidates, top.0 as isize));
         if !owned_by(h, target) {
             return Err("off_target_window".into());

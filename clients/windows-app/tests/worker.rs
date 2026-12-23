@@ -110,6 +110,11 @@ impl Host for Fake {
             }
             b.capture = Box::new(capture);
             *h.apps.borrow_mut() = Some(apps);
+            *h.state.borrow_mut() = Some(airborne_client_core::backend::AppState {
+                front: None,
+                pointer: [1.0, 1.0],
+                field: Some("Text editor".into()),
+            });
         }
         self.seen.borrow_mut().push(h.grabs);
         Ok(b)
@@ -329,13 +334,17 @@ fn talking_sends_the_recording_and_the_transcript_runs() {
 
 #[test]
 fn one_background_task_works_in_two_apps() {
-    let script = "open \"Paint\"\n---\nnote \"seen\"\nopen \"Notepad\"\n---\ntype \"hello\"\n---\ndone \"both\"\n";
+    let script = "open \"Paint\"\n---\nnote \"seen\"\nopen \"Notepad\"\n---\nwait 600\n---\ntype \"hello there you\"\n---\ndone \"both\"\n";
     let Some(r) = scripted("fake:two", Some(script), |s| s.mode = "background".into()) else {
         return;
     };
     r.run("copy what is in one app to the other");
     let all = r.until_end(Some(true));
     assert_eq!(all.last(), Some(&Out::Ended(None)), "{all:?}");
+    assert!(
+        !kinds(&all).iter().any(|k| k == "confirm.request"),
+        "typing into a known text field does not ask: {all:?}"
+    );
     let lines: Vec<String> = all
         .iter()
         .filter_map(|o| match o {
@@ -345,11 +354,11 @@ fn one_background_task_works_in_two_apps() {
         .filter(|v| v["type"] == "computer.commands")
         .flat_map(|v| v["data"]["cmds"].as_array().cloned().unwrap_or_default())
         .filter_map(|c| c["line"].as_str().map(str::to_string))
-        .filter(|l| !l.starts_with("note") && !l.starts_with("done"))
+        .filter(|l| !l.starts_with("note") && !l.starts_with("wait") && !l.starts_with("done"))
         .collect();
     assert_eq!(
         lines,
-        ["open \"Paint\"", "open \"Notepad\"", "type \"hello\""],
+        ["open \"Paint\"", "open \"Notepad\"", "type \"hello there you\""],
         "{all:?}"
     );
     let states = all.iter().filter(

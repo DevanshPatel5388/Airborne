@@ -10,9 +10,7 @@ use airborne_client_core::protocol::Mode;
 use windows::Win32::Foundation::{HWND, PROPERTYKEY};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_MENU,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT, SendInput};
 use windows::Win32::UI::Shell::{
     ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_Desktop,
     FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Profile, FOLDERID_Screenshots,
@@ -209,30 +207,21 @@ fn bring(h: HWND) {
             let _ = SetForegroundWindow(h);
             if GetForegroundWindow() != h {
                 // Windows lets a program change the front window only right
-                // after input: one tap of Alt, marked as ours.
-                tap_alt(h);
+                // after input: an empty mouse event, marked as ours. (A tap
+                // of Alt would open the app's menu.)
+                let nudge = INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dwExtraInfo: airborne_client_core::safety::EVENT_TAG as usize,
+                            ..Default::default()
+                        },
+                    },
+                };
+                SendInput(&[nudge], size_of::<INPUT>() as i32);
+                let _ = SetForegroundWindow(h);
             }
         }
-    }
-}
-
-unsafe fn tap_alt(h: HWND) {
-    let key = |flags| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VK_MENU,
-                dwFlags: flags,
-                dwExtraInfo: airborne_client_core::safety::EVENT_TAG as usize,
-                ..Default::default()
-            },
-        },
-    };
-    // SAFETY: two complete structures; then a call on a window handle.
-    unsafe {
-        SendInput(&[key(Default::default())], size_of::<INPUT>() as i32);
-        let _ = SetForegroundWindow(h);
-        SendInput(&[key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);
     }
 }
 
