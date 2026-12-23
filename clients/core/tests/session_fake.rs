@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use airborne_client_core::backend::{AxAction, Input, OpenKind, Opened, Place};
+use airborne_client_core::backend::{AppState, AxAction, Input, OpenKind, Opened, Place};
 use airborne_client_core::fakes::{self, FakeHandles};
 use airborne_client_core::media;
 use airborne_client_core::plan::PlannedEvent;
@@ -1203,4 +1203,44 @@ fn stop_while_an_app_starts_ends_the_wait() {
     c.pump(Duration::from_millis(5)).unwrap();
     assert_eq!(c.cfg.scope.binding(), Some(APP));
     assert!(h.moved.borrow().is_empty());
+}
+
+#[test]
+fn a_focused_field_is_reported_after_each_picture_and_never_in_dry_run() {
+    let state = AppState {
+        front: Some(OTHER),
+        pointer: [5.0, 6.0],
+        field: Some("Text editor".into()),
+    };
+    let (mut c, mut brain, h, _) = opening(Mode::Background, true, true);
+    *h.state.borrow_mut() = Some(state.clone());
+    command(
+        &mut brain,
+        &mut c,
+        json!([line("c7", "open \"Notepad\"", Mode::Background)]),
+    );
+    assert!(c.capture_once().unwrap());
+    let seen = last_state(&mut brain).expect("a client.state");
+    assert_eq!(
+        seen["ax_focus"],
+        json!({"role": "field", "title": "Text editor", "after_cmd": "c7"})
+    );
+    assert_eq!(seen["frontmost_app"], json!("Notepad"));
+    let (mut c, mut brain, h, _) = opening(Mode::DryRun, false, false);
+    *h.state.borrow_mut() = Some(state);
+    assert!(c.capture_once().unwrap());
+    assert!(last_state(&mut brain).is_none());
+}
+
+fn last_state(brain: &mut Brain) -> Option<Value> {
+    let mut seen = None;
+    while let Some(m) = brain.0.recv(Duration::from_millis(20)).unwrap() {
+        if let Incoming::Text(t) = m {
+            let v: Value = serde_json::from_str(&t).unwrap();
+            if v["type"] == "client.state" {
+                seen = Some(v["data"].clone());
+            }
+        }
+    }
+    seen
 }

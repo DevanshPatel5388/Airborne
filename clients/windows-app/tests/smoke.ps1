@@ -145,8 +145,13 @@ foreach ($m in "background", "drive") {
 }
 
 Write-Host "`n== Opening things: nothing open, two apps in one task, in the background"
-Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();' -Name F -Namespace U
+Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l);' -Name F -Namespace U
 function Steps { $t = Tasks; if ($t.Count) { Write-Host ("$($t[0].state): " + (@($t[0].steps | ForEach-Object { "$($_.text) [$($_.status)]" }) -join ', ') + " / " + (@($t[0].notes) -join " | ")) } }
+function Note-Text {
+  if (-not (Note-Window)) { return "" }
+  $e = [U.F]::FindWindowExW((Note-Window).MainWindowHandle, 0, "Edit", $null)
+  $b = New-Object System.Text.StringBuilder 512; [U.F]::SendMessageW($e, 0xD, 512, $b) | Out-Null; return "$b"
+}
 function Folders { @((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationURL }) }
 $script = Join-Path $env:TEMP "airborne-script.txt"
 'open "Downloads"', '---', 'note "seen"', 'open "Notepad"', '---', 'type "hello from the second app"', '---', 'done "both apps used"' | Set-Content $script -Encoding ascii
@@ -159,13 +164,7 @@ Ask "note what is in my downloads"
 $null = Until "the two-app task ends as done" 60 { $t = Tasks; $t.Count -ge 1 -and $t[0].state -eq "done" }
 Steps; (Shot "13-two-apps").Dispose()
 Check (@(Folders | Where-Object { $_.LocationURL -like "*Downloads*" }).Count -gt 0) "the Downloads folder really opened"
-$text = ""
-if (Note-Window) {
-  $root = [System.Windows.Automation.AutomationElement]::FromHandle((Note-Window).MainWindowHandle)
-  $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ClassNameProperty), "Edit"
-  $e = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
-  if ($e) { $text = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
-}
+$text = Note-Text
 Check ($text -eq "hello from the second app") "Notepad opened and got the text ('$text')"
 Check ((Note-Window) -and [U.F]::GetForegroundWindow() -ne (Note-Window).MainWindowHandle) "Notepad stayed in the background"
 Stop-App

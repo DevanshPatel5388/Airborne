@@ -89,7 +89,22 @@ pub struct Opened {
     pub app: Option<TargetBinding>,
 }
 
+/// What the gate needs to know before a key goes out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppState {
+    /// The front app instance.
+    pub front: Option<TargetBinding>,
+    pub pointer: [f64; 2],
+    /// Name of the text field typing goes to. None: something else has
+    /// focus, a password field does, or it cannot be read (the gate asks).
+    pub field: Option<String>,
+}
+
 pub trait Accessibility {
+    /// None: this client does not report it.
+    fn state(&mut self, _target: Option<TargetBinding>) -> Option<AppState> {
+        None
+    }
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size. Reads only that process.
     /// Windows: UI Automation. Linux: AT-SPI.

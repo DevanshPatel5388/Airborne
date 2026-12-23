@@ -19,8 +19,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
-    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
+    CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx, GUITHREADINFO, GetCursorPos,
+    GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId, PostMessageW,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
 };
 
 use super::{monitor, open, probe};
@@ -52,7 +53,7 @@ fn owned_by(h: HWND, target: TargetBinding) -> bool {
 /// that is null (the app is in the background, so Windows reports no
 /// focus), the caret's window, then the thread's active window, then the
 /// topmost window. Each candidate must belong to the target.
-fn focus_window(target: TargetBinding) -> Result<HWND, String> {
+pub(super) fn focus_window(target: TargetBinding) -> Result<HWND, String> {
     let windows = probe::windows();
     let top = winlist::paint_order(&windows, target)
         .last()
@@ -80,6 +81,43 @@ fn focus_window(target: TargetBinding) -> Result<HWND, String> {
     }
 }
 
+/// The target's control at a screen point. Another app may cover it: the
+/// agent's picture shows the target alone, so the click means the target.
+fn window_at(screen: POINT, target: TargetBinding) -> Result<HWND, String> {
+    // SAFETY: plain queries on windows; every result is checked before use.
+    let h = unsafe { WindowFromPoint(screen) };
+    if owned_by(h, target) {
+        return Ok(h);
+    }
+    let windows = probe::windows();
+    let (top, _) = winlist::paint_order(&windows, target)
+        .into_iter()
+        .rev()
+        .find(|(_, [x, y, w, h])| {
+            let (px, py) = (screen.x as f64, screen.y as f64);
+            px >= *x && py >= *y && px < x + w && py < y + h
+        })
+        .ok_or("off_target_window")?;
+    let mut h = probe::hwnd(probe::owner_of(probe::hwnd(top)).1);
+    for _ in 0..32 {
+        let mut p = screen;
+        // SAFETY: as above, with a valid out pointer.
+        let child = unsafe {
+            let _ = ScreenToClient(h, &mut p);
+            ChildWindowFromPointEx(h, p, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT)
+        };
+        if child.0.is_null() || child == h {
+            break;
+        }
+        h = child;
+    }
+    if owned_by(h, target) {
+        Ok(h)
+    } else {
+        Err("off_target_window".into())
+    }
+}
+
 fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
     // SAFETY: PostMessageW copies the values; the window was checked to be the target's.
     unsafe { PostMessageW(Some(h), msg, WPARAM(wparam), LPARAM(lparam)) }.map_err(err("post"))
@@ -95,11 +133,7 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
                     x: x.floor() as i32,
                     y: y.floor() as i32,
                 };
-                // SAFETY: plain queries; the result is checked before use.
-                let h = unsafe { WindowFromPoint(screen) };
-                if !owned_by(h, target) {
-                    return Err("off_target_window".into());
-                }
+                let h = window_at(screen, target)?;
                 let mut client = screen;
                 // SAFETY: valid window and out pointer.
                 unsafe {
@@ -112,11 +146,7 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
                     x: x.floor() as i32,
                     y: y.floor() as i32,
                 };
-                // SAFETY: as above.
-                let h = unsafe { WindowFromPoint(screen) };
-                if !owned_by(h, target) {
-                    return Err("off_target_window".into());
-                }
+                let h = window_at(screen, target)?;
                 post(
                     h,
                     msg,
@@ -311,7 +341,7 @@ impl Input for WinInput {
     }
 
     fn opened(&mut self) -> Option<Result<Opened, String>> {
-        let Some(p) = &self.opening else {
+        let Some(p) = &mut self.opening else {
             return Some(Err("open_failed: nothing was started".into()));
         };
         let done = open::poll(p);

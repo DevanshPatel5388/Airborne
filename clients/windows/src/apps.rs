@@ -204,10 +204,10 @@ mod tests {
         for bad in [
             "file:///C:/x",
             "javascript://x",
-            "https://user:pw@evil.test/",
+            "https://user@example.com/",
             "https://",
             "ms-settings://x",
-            "mailto:a@b.c",
+            "mailto:user@example.com",
             "https://a.test/ x",
         ] {
             assert_eq!(wanted(bad), Err(BAD_LINK.into()), "{bad}");

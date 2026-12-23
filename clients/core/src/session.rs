@@ -467,6 +467,7 @@ impl<T: Transport> Client<T> {
         if let Some(target) = self.binding() {
             self.send_table(target, seq, plan.region, size)?;
         }
+        self.report_state()?;
         Ok(true)
     }
 
@@ -1003,6 +1004,26 @@ impl<T: Transport> Client<T> {
         Ok(d)
     }
 
+    /// After every picture: where typing would go now. The brain counts a
+    /// report only when it names the last command, so it is sent each time.
+    fn report_state(&mut self) -> Result<(), String> {
+        let target = self.binding();
+        if self.cfg.mode.posts_nothing() || target.is_some_and(|t| self.b.capture.protected(Place::App(t))) {
+            return Ok(());
+        }
+        let Some(now) = self.b.ax.state(target) else {
+            return Ok(());
+        };
+        let focus = now.field.map(|title| brain::AxFocus {
+            role: "field".into(),
+            title,
+            context: None,
+            after_cmd: self.results.last().map(|r| r.cmd_id.clone()),
+        });
+        let [x, y] = now.pointer;
+        self.send_focus(self.b.input.held(), Point { x, y }, now.front, focus)
+    }
+
     /// `client.state` with the pointer and held keys. `frontmost` is the
     /// frontmost app instance; only the target's name is ever sent.
     pub fn send_state(
@@ -1011,11 +1032,22 @@ impl<T: Transport> Client<T> {
         pointer: Point,
         frontmost: Option<TargetBinding>,
     ) -> Result<(), String> {
+        self.send_focus(held, pointer, frontmost, None)
+    }
+
+    fn send_focus(
+        &mut self,
+        held: Vec<String>,
+        pointer: Point,
+        frontmost: Option<TargetBinding>,
+        ax_focus: Option<brain::AxFocus>,
+    ) -> Result<(), String> {
         let state = ClientState {
             held,
             frontmost_app: privacy::frontmost_for_wire(frontmost, &self.cfg.scope),
             pointer,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            ax_focus,
         };
         self.send(ev::CLIENT_STATE, &state)
     }

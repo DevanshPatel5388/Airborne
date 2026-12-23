@@ -31,6 +31,9 @@ use crate::winlist::{self, FOLDER_CLASSES};
 /// Slow apps show their first window after several seconds.
 const LAUNCH: Duration = Duration::from_secs(15);
 
+/// How long a new app gets to take the front before Background goes on.
+const SETTLE: Duration = Duration::from_millis(500);
+
 /// An app that was started and whose window has not shown yet.
 pub struct Pending {
     owner: Owner,
@@ -40,6 +43,10 @@ pub struct Pending {
     until: Instant,
     /// Windows that were there before: a second folder window is the new one.
     before: Vec<isize>,
+    /// What the user worked in: Background gives it back when the new app
+    /// takes the front, as many do whatever they are asked.
+    front: isize,
+    shown: Option<Instant>,
 }
 
 enum Owner {
@@ -189,7 +196,16 @@ fn show(raw: isize, mode: Mode) {
                 },
             );
         }
-        if mode == Mode::Drive && GetForegroundWindow() != h {
+    }
+    if mode == Mode::Drive {
+        bring(h);
+    }
+}
+
+fn bring(h: HWND) {
+    // SAFETY: calls on window handles; stale ones only fail.
+    unsafe {
+        if GetForegroundWindow() != h {
             let _ = SetForegroundWindow(h);
             if GetForegroundWindow() != h {
                 // Windows lets a program change the front window only right
@@ -272,15 +288,31 @@ pub fn open(name: &str, mode: Mode) -> Result<Result<Opened, Pending>, String> {
         mode,
         until: Instant::now() + LAUNCH,
         before,
+        // SAFETY: a plain query.
+        front: unsafe { GetForegroundWindow() }.0 as isize,
+        shown: None,
     }))
 }
 
 /// Has its window shown? None: ask again. Err: it never came.
-pub fn poll(p: &Pending) -> Option<Result<Opened, String>> {
+pub fn poll(p: &mut Pending) -> Option<Result<Opened, String>> {
     // Explorer may reuse a window that shows the folder already.
     let late = Instant::now() + LAUNCH.saturating_sub(Duration::from_secs(4)) > p.until;
     let before: &[isize] = if late { &[] } else { &p.before };
     if let Some((h, app)) = window_of(&p.owner, before) {
+        if p.mode == Mode::Background {
+            let shown = *p.shown.get_or_insert_with(Instant::now);
+            // SAFETY: calls on window handles; stale ones only fail.
+            let now = unsafe { GetForegroundWindow() };
+            if probe::owner_of(now).0 == app.pid {
+                let front = probe::hwnd(p.front);
+                if p.front != 0 && now != front {
+                    bring(front);
+                }
+            } else if shown.elapsed() < SETTLE {
+                return None; // it may still take the front
+            }
+        }
         show(h, p.mode);
         return Some(Ok(Opened {
             kind: p.kind,

@@ -29,6 +29,14 @@ pub mod control {
     pub const WINDOW: i32 = 50032;
 }
 
+/// The focused element takes typed text: an edit control, or a document that
+/// is one (Notepad, WordPad). A web page is a document too, but not a field.
+pub fn is_text_field(control_type: i32, class_name: &str) -> bool {
+    let class = class_name.to_ascii_lowercase();
+    control_type == control::EDIT
+        || control_type == control::DOCUMENT && (class == "edit" || class.starts_with("richedit"))
+}
+
 pub fn role(control_type: i32) -> &'static str {
     use control::*;
     match control_type {
@@ -320,6 +328,9 @@ mod tests {
         // Document is a whole web page or document.
         assert_eq!(role(control::DOCUMENT), "document");
         assert_eq!(role(control::EDIT), "field");
+        assert!(is_text_field(control::DOCUMENT, "RichEditD2DPT") && is_text_field(control::DOCUMENT, "Edit"));
+        assert!(!is_text_field(control::DOCUMENT, "Chrome_RenderWidgetHostHWND"));
+        assert!(!is_text_field(control::BUTTON, "Button"));
     }
 
     #[test]

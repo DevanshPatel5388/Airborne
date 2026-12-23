@@ -13,9 +13,10 @@
 //! none of those patterns). One action is chosen in `uia::plan_act`; never a
 //! password field.
 
-use airborne_client_core::backend::{Accessibility, AxAction};
+use airborne_client_core::backend::{Accessibility, AppState, AxAction};
 use airborne_client_core::privacy::{AxNode, TargetBinding};
 use airborne_client_core::protocol::AxElement;
+use windows::Win32::Foundation::POINT;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
@@ -27,9 +28,10 @@ use windows::Win32::UI::Accessibility::{
     UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
     UIA_WindowIsModalPropertyId,
 };
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
 use windows::core::BSTR;
 
-use super::probe;
+use super::{input, probe};
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
 use crate::winlist;
 
@@ -186,6 +188,29 @@ impl WinAx {
     }
 }
 
+impl WinAx {
+    /// The name of the text field that typing would reach.
+    fn field(&self, target: Option<TargetBinding>, front: Option<TargetBinding>) -> Option<String> {
+        let app = target.or(front)?;
+        // SAFETY: reads on this thread's UIA client; the window belongs to
+        // the target (`focus_window` checks) and so does the element.
+        unsafe {
+            let e = if Some(app) == front {
+                self.uia.GetFocusedElement().ok()?
+            } else {
+                // Behind another app Windows reports no focused element, only
+                // the control the app would type in.
+                self.uia.ElementFromHandle(input::focus_window(app).ok()?).ok()?
+            };
+            let class = e.CurrentClassName().map(|s| s.to_string()).unwrap_or_default();
+            let ours = e.CurrentProcessId().ok()? as u32 == app.pid;
+            let secret = e.CurrentIsPassword().map_or(true, |b| b.as_bool());
+            (ours && !secret && uia::is_text_field(e.CurrentControlType().ok()?.0, &class))
+                .then(|| uia::clip_value(&e.CurrentName().map(|s| s.to_string()).unwrap_or_default()))
+        }
+    }
+}
+
 fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     let r = e.rect;
     e.rect = uia::frame_rect([r[0] as f64, r[1] as f64, r[2] as f64, r[3] as f64], region, frame);
@@ -195,6 +220,22 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
 }
 
 impl Accessibility for WinAx {
+    fn state(&mut self, target: Option<TargetBinding>) -> Option<AppState> {
+        let mut p = POINT::default();
+        // SAFETY: plain queries with a valid out pointer.
+        let h = unsafe {
+            let _ = GetCursorPos(&mut p);
+            GetForegroundWindow()
+        };
+        let (pid, _) = probe::owner_of(h);
+        let front = probe::start_time(pid).map(|start_time| TargetBinding { pid, start_time });
+        Some(AppState {
+            front,
+            pointer: [p.x as f64, p.y as f64],
+            field: self.field(target, front),
+        })
+    }
+
     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.store.clear();
         self.last.clear();
