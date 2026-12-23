@@ -22,6 +22,8 @@ pub trait Capture {
     /// coordinates (X11) or cannot change (portal snapshots). The session
     /// calls this at the top of every capture cycle.
     fn refresh(&mut self) {}
+    /// Private mode moves to another app (`open` in Background).
+    fn retarget(&mut self, _target: TargetBinding) {}
     fn displays(&self) -> Vec<DisplayInfo>;
     /// `[x, y, w, h]` of a display in global points.
     fn display_bounds(&self, display: u32) -> Option<[f64; 4]>;
@@ -60,6 +62,33 @@ pub enum AxAction {
     Insert(String),
 }
 
+/// What an `open` opened (`observed.open`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenKind {
+    App,
+    Folder,
+    Url,
+}
+
+impl OpenKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OpenKind::App => "app",
+            OpenKind::Folder => "folder",
+            OpenKind::Url => "url",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opened {
+    pub kind: OpenKind,
+    /// The app's name, for the user and the brain.
+    pub name: String,
+    /// The app whose window shows it. None in dry-run.
+    pub app: Option<TargetBinding>,
+}
+
 pub trait Accessibility {
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size. Reads only that process.
@@ -81,6 +110,19 @@ pub trait Input {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String>;
+    /// Can `open "name"` start apps here?
+    fn can_open(&self) -> bool {
+        false
+    }
+    /// Open or bring forward an app, a folder or a web link. Dry-run only
+    /// finds it. None: started, its window has not shown; ask `opened`.
+    fn open(&mut self, _name: &str, _mode: Mode) -> Result<Option<Opened>, String> {
+        Err("bad_command: this client cannot open apps or folders yet".into())
+    }
+    /// The window `open` is waiting for, once it shows; Err when it never does.
+    fn opened(&mut self) -> Option<Result<Opened, String>> {
+        None
+    }
     /// Keys and buttons the agent holds down now (`plan::Held::names`). A
     /// backend that posts system input tracks them, leaves them out of its
     /// "user holds a modifier" check, and lets go of them in `release_all`.

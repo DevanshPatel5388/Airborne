@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use airborne_app::data::Settings;
 use airborne_app::worker::{Brain, Cmd, Host, Out, Worker};
-use airborne_client_core::backend::Backends;
+use airborne_client_core::backend::{Backends, OpenKind, Opened};
 use airborne_client_core::fakes;
 use airborne_client_core::privacy::TargetBinding;
 use airborne_client_core::protocol::DisplayInfo;
@@ -21,6 +21,7 @@ use airborne_client_core::safety::{UserEvent, UserEventKind};
 use airborne_client_core::session::UserMonitor;
 
 const APP: TargetBinding = TargetBinding { pid: 7, start_time: 1 };
+const PAINT: TargetBinding = TargetBinding { pid: 8, start_time: 1 };
 
 struct Kill(Child);
 impl Drop for Kill {
@@ -33,6 +34,8 @@ impl Drop for Kill {
 struct Fake {
     python: String,
     provider: &'static str,
+    /// What the scripted model writes, one reply per turn.
+    script: Option<std::path::PathBuf>,
     /// Backends handed out, and grabs made through them.
     made: Arc<AtomicU64>,
     grabs: Arc<AtomicU64>,
@@ -50,6 +53,7 @@ impl Host for Fake {
             .arg(std::env::temp_dir().join(format!("airborne-worker-{}", std::process::id())))
             .env("AIRBORNE_OWNER_TOKEN", &token)
             .env("PYTHONPATH", root.join("src"))
+            .envs(self.script.iter().map(|p| ("AIRBORNE_FAKE_SCRIPT_FILE", p)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -80,7 +84,33 @@ impl Host for Fake {
     }
     fn backends(&mut self, target: Option<TargetBinding>, _: bool) -> Result<Backends, String> {
         self.made.fetch_add(1, Ordering::SeqCst);
-        let (b, h) = fakes::backends(target);
+        let (mut b, h) = fakes::backends(target);
+        if self.script.is_some() {
+            // Two apps to open, each with a window.
+            let mut capture = fakes::FakeCapture::new();
+            capture.owner = target;
+            capture.grabs = h.grabs.clone();
+            let mut apps = std::collections::HashMap::new();
+            for (name, app) in [("Notepad", APP), ("Paint", PAINT)] {
+                capture.windows.push(airborne_client_core::privacy::WindowInfo {
+                    owner: app,
+                    rect: [100.0, 100.0, 800.0, 500.0],
+                    on_screen: true,
+                });
+                h.alive.borrow_mut().insert(app.pid, app.start_time);
+                let kind = OpenKind::App;
+                apps.insert(
+                    name.into(),
+                    Opened {
+                        kind,
+                        name: name.into(),
+                        app: Some(app),
+                    },
+                );
+            }
+            b.capture = Box::new(capture);
+            *h.apps.borrow_mut() = Some(apps);
+        }
         self.seen.borrow_mut().push(h.grabs);
         Ok(b)
     }
@@ -111,6 +141,10 @@ struct Rig {
 }
 
 fn rig(provider: &'static str, change: impl FnOnce(&mut Settings)) -> Option<Rig> {
+    scripted(provider, None, change)
+}
+
+fn scripted(provider: &'static str, script: Option<&str>, change: impl FnOnce(&mut Settings)) -> Option<Rig> {
     let python = std::env::var("AIRBORNE_PYTHON").ok()?;
     let mut s = Settings {
         accepted: Some(vec![]),
@@ -124,11 +158,17 @@ fn rig(provider: &'static str, change: impl FnOnce(&mut Settings)) -> Option<Rig
         Arc::new(AtomicU64::new(0)),
         Arc::new(AtomicU64::new(0)),
     );
+    let script = script.map(|text| {
+        let p = std::env::temp_dir().join(format!("airborne-script-{}.txt", std::process::id()));
+        std::fs::write(&p, text).unwrap();
+        p
+    });
     let (g, e, st) = (grabs.clone(), esc.clone(), stops.clone());
     std::thread::spawn(move || {
         let host = Fake {
             python,
             provider,
+            script,
             made: Arc::default(),
             grabs: g,
             esc: e,
@@ -285,4 +325,35 @@ fn talking_sends_the_recording_and_the_transcript_runs() {
     send(Cmd::TalkEnd);
     let all = r.until_end(Some(true));
     assert!(kinds(&all).iter().any(|k| k == "task.updated"), "{all:?}");
+}
+
+#[test]
+fn one_background_task_works_in_two_apps() {
+    let script = "open \"Paint\"\n---\nnote \"seen\"\nopen \"Notepad\"\n---\ntype \"hello\"\n---\ndone \"both\"\n";
+    let Some(r) = scripted("fake:two", Some(script), |s| s.mode = "background".into()) else {
+        return;
+    };
+    r.run("copy what is in one app to the other");
+    let all = r.until_end(Some(true));
+    assert_eq!(all.last(), Some(&Out::Ended(None)), "{all:?}");
+    let lines: Vec<String> = all
+        .iter()
+        .filter_map(|o| match o {
+            Out::Event(e) => serde_json::from_str::<serde_json::Value>(e).ok(),
+            _ => None,
+        })
+        .filter(|v| v["type"] == "computer.commands")
+        .flat_map(|v| v["data"]["cmds"].as_array().cloned().unwrap_or_default())
+        .filter_map(|c| c["line"].as_str().map(str::to_string))
+        .filter(|l| !l.starts_with("note") && !l.starts_with("done"))
+        .collect();
+    assert_eq!(
+        lines,
+        ["open \"Paint\"", "open \"Notepad\"", "type \"hello\""],
+        "{all:?}"
+    );
+    let states = all.iter().filter(
+        |o| matches!(o, Out::Event(e) if e.contains("\"state\":\"done\"") || e.contains("\"state\": \"done\"")),
+    );
+    assert!(states.count() > 0, "{all:?}");
 }

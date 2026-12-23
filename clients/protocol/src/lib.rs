@@ -97,6 +97,10 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
 ];
 
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.
+/// `open "name"` starts apps here.
+pub const CAN_OPEN: &str = "open";
+/// `open` in Background moves the session to that app (`observed.target_app`).
+pub const FOLLOW: &str = "follow";
 pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use airborne_client_core::backend::Input;
+use airborne_client_core::backend::{Input, Opened};
 use airborne_client_core::plan::{Held, PlannedEvent};
 use airborne_client_core::privacy::TargetBinding;
 use airborne_client_core::protocol::Mode;
@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
 };
 
-use super::{monitor, probe};
+use super::{monitor, open, probe};
 use crate::background::{self, Msg};
 use crate::keys::{self, EXTRA_INFO, Record};
 use crate::winlist;
@@ -35,6 +35,8 @@ pub struct WinInput {
     held: Held,
     /// The layout the keys in `held` went down with (public #1561).
     held_layout: keys::HeldLayout<HKL>,
+    /// The app `open` started, until its window shows.
+    opening: Option<open::Pending>,
 }
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -291,6 +293,32 @@ impl Input for WinInput {
             Mode::Drive => self.drive(events, target),
             Mode::DryRun | Mode::Guide => Err("bad_command: nothing is posted in this mode".into()),
         }
+    }
+
+    fn can_open(&self) -> bool {
+        true
+    }
+
+    fn open(&mut self, name: &str, mode: Mode) -> Result<Option<Opened>, String> {
+        self.opening = None;
+        match open::open(name, mode)? {
+            Ok(done) => Ok(Some(done)),
+            Err(pending) => {
+                self.opening = Some(pending);
+                Ok(None)
+            }
+        }
+    }
+
+    fn opened(&mut self) -> Option<Result<Opened, String>> {
+        let Some(p) = &self.opening else {
+            return Some(Err("open_failed: nothing was started".into()));
+        };
+        let done = open::poll(p);
+        if done.is_some() {
+            self.opening = None;
+        }
+        done
     }
 
     fn held(&self) -> Vec<String> {

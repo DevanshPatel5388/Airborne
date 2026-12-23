@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{AxAction, Backends, NOT_MASKED, Place};
+use crate::backend::{AxAction, Backends, NOT_MASKED, OpenKind, Opened, Place};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::owner;
@@ -28,6 +28,9 @@ pub struct ClientConfig {
     pub mode: Mode,
     pub scope: CaptureScope,
     pub drive_consent: bool,
+    /// Background without Private mode: `open "Name"` moves the session to
+    /// that app. One app at a time is seen and acted in, as before.
+    pub follow: bool,
     pub confirm: ConfirmPolicy,
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
@@ -45,6 +48,7 @@ impl ClientConfig {
             mode: Mode::DryRun,
             scope: CaptureScope::FullScreen { display: 1 },
             drive_consent: false,
+            follow: false,
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
@@ -88,7 +92,7 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 const KEEP_FRAMES: usize = 16;
 /// Captures in a row that may be held back before the run ends.
 const MAX_HELD: u32 = 5;
-const PROTECTED: &str = "bad_command: this is a protected window (bank, payment, tax, wallet or password app). Ask the user to do this part";
+pub const PROTECTED: &str = "bad_command: this is a protected window (bank, payment, tax, wallet or password app). Ask the user to do this part";
 const KEEP_TABLES: usize = 8;
 
 const POINTER_REFUSAL_HINT: &str =
@@ -142,6 +146,8 @@ pub struct Client<T: Transport> {
     queue: VecDeque<WireCommand>,
     /// When the `wait` at the front of the queue is over.
     wake: Option<Instant>,
+    /// The `open` at the front of the queue, while its window has not shown.
+    opening: Option<String>,
     /// Results not sent yet.
     finished: Vec<CommandResult>,
     stopped: bool,
@@ -188,6 +194,7 @@ impl<T: Transport> Client<T> {
             arbiter: InputArbiter::new(),
             queue: VecDeque::new(),
             wake: None,
+            opening: None,
             finished: Vec::new(),
             stopped: false,
             monitor: None,
@@ -232,8 +239,16 @@ impl<T: Transport> Client<T> {
             CaptureScope::FullScreen { .. } => None,
         };
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
-        if target_app.is_some() {
+        let can_open = self.b.input.can_open();
+        self.cfg.follow &= can_open && self.cfg.mode == Mode::Background;
+        if target_app.is_some() || self.cfg.follow {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        if can_open {
+            capabilities.push(CAN_OPEN.to_string());
+        }
+        if self.cfg.follow {
+            capabilities.push(FOLLOW.to_string());
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -349,6 +364,7 @@ impl<T: Transport> Client<T> {
         self.frames.clear();
         self.queue.clear();
         self.wake = None;
+        self.opening = None;
         self.held = 0;
         self.guard = FrameGuard::new(&self.cfg.scope);
     }
@@ -534,6 +550,7 @@ impl<T: Transport> Client<T> {
                     // nothing stays held; the brain forgets its holds here too.
                     self.queue.clear();
                     self.wake = None;
+                    self.opening = None;
                     self.release_input();
                 }
                 self.labels.push(l.label.clone());
@@ -611,7 +628,19 @@ impl<T: Transport> Client<T> {
                 }
                 self.wake = None;
             }
-            let result = self.execute(&c);
+            let outcome = match lines::parse(&c.line) {
+                Ok(Line::Open { target }) => match self.run_open(&c, &target) {
+                    Ok(None) => {
+                        self.opening = Some(c.cmd_id.clone());
+                        break;
+                    }
+                    Ok(Some(done)) => Ok(done),
+                    Err(e) => Err(e),
+                },
+                _ => self.run(&c),
+            };
+            self.opening = None;
+            let result = self.result(&c, outcome);
             self.finished.push(result);
             self.queue.pop_front();
         }
@@ -627,8 +656,7 @@ impl<T: Transport> Client<T> {
         self.send(ev::COMMAND_RESULTS, &CommandResults { results })
     }
 
-    fn execute(&mut self, c: &WireCommand) -> CommandResult {
-        let outcome = self.run(c);
+    fn result(&self, c: &WireCommand, outcome: Result<Value, String>) -> CommandResult {
         let at = self.now();
         match outcome {
             Ok(observed) => CommandResult {
@@ -668,9 +696,6 @@ impl<T: Transport> Client<T> {
             // The brain's own `release all` ends a drag where the pointer is.
             let released = self.release(false);
             return Ok(json!({ "via": "hid-events", "released": released }));
-        }
-        if let Line::Open { target } = &line {
-            return self.open(target);
         }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
         let mapping = self
@@ -778,20 +803,90 @@ impl<T: Transport> Client<T> {
         Ok(strongest)
     }
 
-    /// `open "name"`: no input events. A session with a target app opens only
-    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
-    /// have no launcher yet, so acting says so instead of acknowledging it.
-    fn open(&self, name: &str) -> Result<Value, String> {
+    /// `open "name"`: no input events. None: started, its window has not
+    /// shown yet; asked again on the next turn of the queue. Dry-run only
+    /// finds it. In Private mode only the shared app opens.
+    fn run_open(&mut self, c: &WireCommand, name: &str) -> Result<Option<Value>, String> {
+        if self.stopped {
+            return Err("bad_command: stopped by the user".into());
+        }
+        let bound = self.binding().is_some() || self.cfg.follow;
+        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, bound)?;
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
         if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
+            && !self.cfg.follow
             && app(name) != app(target)
         {
             return Err("off_target_app".into());
         }
-        if self.cfg.mode == Mode::DryRun {
-            return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
+        let opened = if self.opening.as_ref() == Some(&c.cmd_id) {
+            self.b.input.opened().transpose()?
+        } else if self.cfg.mode == Mode::DryRun && !self.b.input.can_open() {
+            return Ok(Some(json!({ "via": "dry-run", "planned": ["open"] })));
+        } else {
+            self.b.input.open(name, self.cfg.mode)?
+        };
+        let Some(o) = opened else { return Ok(None) };
+        self.arrive(&o).map(Some)
+    }
+
+    /// The opened app has a window: work there from now on.
+    fn arrive(&mut self, o: &Opened) -> Result<Value, String> {
+        let kind = o.kind.as_str();
+        let Some(app) = o.app else {
+            return Ok(json!({ "via": "dry-run", "planned": ["open"], "open": kind }));
+        };
+        if self.b.capture.protected(Place::App(app)) {
+            return Err(PROTECTED.into());
         }
-        Err("bad_command: this client cannot open apps or folders yet".into())
+        if !self.cfg.follow {
+            if self.binding().is_some_and(|b| b != app) {
+                return Err("off_target_app".into());
+            }
+            if self.binding().is_none() {
+                // Its window may be on another display than the one shown.
+                let display = self.display_of(app).unwrap_or(self.cfg.scope.display());
+                if display != self.cfg.scope.display() {
+                    self.look_at(CaptureScope::FullScreen { display });
+                }
+            }
+            let mut done = json!({ "via": "open", "open": kind });
+            if o.kind == OpenKind::App {
+                done["opened_app"] = json!(o.name);
+            }
+            return Ok(done);
+        }
+        if self.binding() != Some(app) {
+            let display = self
+                .display_of(app)
+                .ok_or("open_failed: its window is hidden or minimized")?;
+            self.release_input();
+            self.b.capture.retarget(app);
+            self.look_at(CaptureScope::Private {
+                display,
+                binding: app,
+                name: o.name.clone(),
+            });
+        }
+        let CaptureScope::Private { name, .. } = &self.cfg.scope else {
+            return Err("open_failed: no window".into());
+        };
+        Ok(json!({ "via": "open", "open": kind, "target_app": name }))
+    }
+
+    fn display_of(&mut self, app: TargetBinding) -> Option<u32> {
+        self.b.capture.refresh();
+        privacy::private_display(app, &self.b.capture.displays(), &self.b.capture.windows())
+    }
+
+    /// Nothing seen before maps a click or an element any more.
+    fn look_at(&mut self, scope: CaptureScope) {
+        self.guard = FrameGuard::new(&scope);
+        self.cfg.scope = scope;
+        self.frames.clear();
+        self.tables.clear();
+        self.last_table = None;
+        self.held = 0;
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {

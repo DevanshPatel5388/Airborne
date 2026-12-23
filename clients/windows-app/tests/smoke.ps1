@@ -144,6 +144,53 @@ foreach ($m in "background", "drive") {
   Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
+Write-Host "`n== Opening things: nothing open, two apps in one task, in the background"
+Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();' -Name F -Namespace U
+function Steps { $t = Tasks; if ($t.Count) { Write-Host ("$($t[0].state): " + (@($t[0].steps | ForEach-Object { "$($_.text) [$($_.status)]" }) -join ', ') + " / " + (@($t[0].notes) -join " | ")) } }
+function Folders { @((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationURL }) }
+$script = Join-Path $env:TEMP "airborne-script.txt"
+'open "Downloads"', '---', 'note "seen"', 'open "Notepad"', '---', 'type "hello from the second app"', '---', 'done "both apps used"' | Set-Content $script -Encoding ascii
+$env:AIRBORNE_FAKE_SCRIPT_FILE = $script
+Folders | ForEach-Object { $_.Quit() }
+Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $true; mode = "background" })
+$null = Until "the panel opens" 30 { Seen "Airborne" }
+Start-Sleep 3
+Ask "note what is in my downloads"
+$null = Until "the two-app task ends as done" 60 { $t = Tasks; $t.Count -ge 1 -and $t[0].state -eq "done" }
+Steps; (Shot "13-two-apps").Dispose()
+Check (@(Folders | Where-Object { $_.LocationURL -like "*Downloads*" }).Count -gt 0) "the Downloads folder really opened"
+$text = ""
+if (Note-Window) {
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle((Note-Window).MainWindowHandle)
+  $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ClassNameProperty), "Edit"
+  $e = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+  if ($e) { $text = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+}
+Check ($text -eq "hello from the second app") "Notepad opened and got the text ('$text')"
+Check ((Note-Window) -and [U.F]::GetForegroundWindow() -ne (Note-Window).MainWindowHandle) "Notepad stayed in the background"
+Stop-App
+Remove-Item Env:AIRBORNE_FAKE_SCRIPT_FILE
+Folders | ForEach-Object { $_.Quit() }
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+
+Write-Host "`n== Opening things: Drive brings them forward"
+Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $true; mode = "drive"; drive_consent = $true })
+$null = Until "the panel opens" 30 { Seen "Airborne" }
+Start-Sleep 3
+$n = 0
+foreach ($what in "open notepad", "open my downloads folder", "open notepad", "open zzqqx") {
+  $n++; Ask $what
+  $null = Until "'$what' ends" 40 { $t = Tasks; $t.Count -ge $n -and $t[0].state -in "done", "stopped" }
+  Steps; Start-Sleep -Milliseconds 700; (Shot "14-open-$n").Dispose()
+  if ($what -eq "open notepad") { Check ((Note-Window) -and [U.F]::GetForegroundWindow() -eq (Note-Window).MainWindowHandle) "Notepad is in front" }
+}
+Check (@(Get-Process notepad -ErrorAction SilentlyContinue).Count -eq 1) "an open Notepad is used, not started twice"
+Check (@(Folders | Where-Object { $_.LocationURL -like "*Downloads*" }).Count -gt 0) "the Downloads folder opened"
+Check (@(Tasks)[0].state -eq "stopped" -or "$(@(Tasks)[0].notes)" -ne "") "an app that is not there is said to be missing"
+Stop-App
+Folders | ForEach-Object { $_.Quit() }
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+
 Write-Host "`n== Guide, a wrong key and a missing microphone"
 Start-Process notepad; Start-Sleep 2
 Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $true; mode = "guide" })

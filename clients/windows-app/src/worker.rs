@@ -131,7 +131,8 @@ fn idle_backends() -> Backends {
 
 struct Conn {
     c: Client<WsTransport>,
-    key: (Mode, CaptureScope),
+    /// The mode, and whether `open` may move the task to another app.
+    key: (Mode, bool),
     events: Rc<RefCell<VecDeque<String>>>,
     memory: String,
 }
@@ -333,11 +334,8 @@ impl<H: Host> Worker<H> {
             }
             Some((self.host.find_app(&s.private_app)?, s.private_app.clone()))
         } else if mode == Mode::Background {
-            Some(
-                self.host
-                    .front_app()
-                    .ok_or("Background needs an app to work in. Click its window once, then ask again.")?,
-            )
+            // None: nothing is open yet. The first thing it can do is open an app.
+            self.host.front_app()
         } else {
             None
         };
@@ -356,12 +354,12 @@ impl<H: Host> Worker<H> {
             },
         };
         let monitor = self.host.monitor()?;
-        let key = (mode, scope);
+        let key = (mode, mode == Mode::Background && !s.private);
         match &mut self.conn {
-            Some(c) if c.key == key => c.c.set_backends(backends),
+            Some(c) if c.key == key && c.c.cfg.scope == scope => c.c.set_backends(backends),
             _ => {
                 self.conn = None;
-                self.conn = Some(self.connect(key, backends)?);
+                self.conn = Some(self.connect(key, scope, backends)?);
             }
         }
         let c = self.conn.as_mut().ok_or("not connected")?;
@@ -401,14 +399,15 @@ impl<H: Host> Worker<H> {
         })
     }
 
-    fn connect(&self, key: (Mode, CaptureScope), backends: Backends) -> Result<Conn, String> {
+    fn connect(&self, key: (Mode, bool), scope: CaptureScope, backends: Backends) -> Result<Conn, String> {
         let (brain, _) = self.brain.as_ref().ok_or("the brain is not running")?;
         let mut cfg = ClientConfig::new(airborne_windows::CLIENT_NAME);
         cfg.owner_token = brain.token.clone();
         cfg.mode = key.0;
         cfg.drive_consent = key.0 == Mode::Drive && self.settings.drive_consent;
         cfg.confirm = ConfirmPolicy::Window;
-        cfg.scope = key.1.clone();
+        cfg.follow = key.1;
+        cfg.scope = scope;
         let t = WsTransport::connect(&brain.url, Duration::from_secs(5))?;
         let mut c = Client::new(cfg, t, backends);
         let created = c.start(Duration::from_secs(10))?;

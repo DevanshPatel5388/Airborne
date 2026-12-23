@@ -356,6 +356,9 @@ class WireSink(Executor):
         observed = reply.get("observed")
         if cmd.verb == "open" and isinstance(observed, dict) and observed.get("open") in OPEN_KINDS:
             result.opened_kind = observed["open"]
+        if cmd.verb == "open" and isinstance(observed, dict) and s.follows:
+            # Before any frame of the app it opened: the client sends in order.
+            s.retarget(observed.get("target_app"))
         if cmd.verb == "open" and s.mode == "drive" and isinstance(observed, dict):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:

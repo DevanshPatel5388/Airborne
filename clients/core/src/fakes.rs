@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input, Place};
+use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input, Opened, Place};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -21,6 +21,8 @@ pub struct FakeCapture {
     /// The owner the next frames report (Private mode). None = full screen.
     pub owner: Option<TargetBinding>,
     pub grabs: Rc<RefCell<u32>>,
+    /// Every app `open` moved the capture to.
+    pub moved: Rc<RefCell<Vec<TargetBinding>>>,
     /// What `grab` fails with, and the places `protected` names.
     pub fail: Rc<RefCell<Option<String>>>,
     pub protected: Rc<RefCell<Vec<Place>>>,
@@ -39,6 +41,7 @@ impl FakeCapture {
             windows: Vec::new(),
             owner: None,
             grabs: Rc::new(RefCell::new(0)),
+            moved: Rc::default(),
             fail: Rc::default(),
             protected: Rc::default(),
         }
@@ -52,6 +55,10 @@ impl Default for FakeCapture {
 }
 
 impl Capture for FakeCapture {
+    fn retarget(&mut self, target: TargetBinding) {
+        self.owner = Some(target);
+        self.moved.borrow_mut().push(target);
+    }
     fn displays(&self) -> Vec<DisplayInfo> {
         vec![self.display.clone()]
     }
@@ -119,9 +126,39 @@ pub struct FakeInput {
     /// Every release, with what it let go of.
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
+    /// Set: `open` works here. Name -> what it opens; `slow` answers count
+    /// down before its window shows.
+    pub apps: Rc<RefCell<Option<HashMap<String, Opened>>>>,
+    pub slow: Rc<RefCell<u32>>,
+    opening: Option<Opened>,
 }
 
 impl Input for FakeInput {
+    fn can_open(&self) -> bool {
+        self.apps.borrow().is_some()
+    }
+    fn open(&mut self, name: &str, mode: Mode) -> Result<Option<Opened>, String> {
+        let apps = self.apps.borrow();
+        let apps = apps
+            .as_ref()
+            .ok_or("bad_command: this client cannot open apps or folders yet")?;
+        let mut o = apps.get(name).cloned().ok_or("open_not_found")?;
+        if mode.posts_nothing() {
+            o.app = None;
+        } else if *self.slow.borrow() > 0 {
+            self.opening = Some(o);
+            return Ok(None);
+        }
+        Ok(Some(o))
+    }
+    fn opened(&mut self) -> Option<Result<Opened, String>> {
+        let mut slow = self.slow.borrow_mut();
+        if *slow > 0 {
+            *slow -= 1;
+            return None;
+        }
+        self.opening.take().map(Ok)
+    }
     fn name(&self) -> &'static str {
         "fake"
     }
@@ -197,6 +234,9 @@ pub struct FakeHandles {
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
+    pub apps: Rc<RefCell<Option<HashMap<String, Opened>>>>,
+    pub slow: Rc<RefCell<u32>>,
+    pub moved: Rc<RefCell<Vec<TargetBinding>>>,
     pub alive: Rc<RefCell<HashMap<u32, u64>>>,
 }
 
@@ -227,6 +267,9 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         held: input.held.clone(),
         released: input.released.clone(),
         fail_after: input.fail_after.clone(),
+        apps: input.apps.clone(),
+        slow: input.slow.clone(),
+        moved: capture.moved.clone(),
         alive: probe.alive.clone(),
     };
     (

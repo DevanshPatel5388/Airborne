@@ -111,6 +111,11 @@ BACKGROUND_OPENED = (
     "may still show another app in front: that is expected. Keys and typing now go to it. Do not open it "
     "again to bring it forward; carry on with the task, or write done if opening it was the task."
 )
+# The same for a client that moves to the opened app (BrainConfig.follow).
+FOLLOW_OPENED = (
+    "{line} ran. The screenshot now shows that app and nothing else, and keys go to it. Carry on with the task "
+    "there, or write done if opening it was the task."
+)
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
@@ -212,6 +217,10 @@ class BrainConfig:
     draw_visible: bool = False
     # The Airborne app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
+    # A client off macOS that can `open "Name"` too (capability `open`), and
+    # whether opening moves what it shows to that app (capability `follow`).
+    can_open: bool = False
+    follow: bool = False
     # Background mode: input goes to one app's pid, so global shortcuts
     # (Spotlight, Start, the app switcher) never reach the system. They are
     # refused here with feedback, and the rest of that turn is skipped: its
@@ -742,7 +751,7 @@ class Brain:
                     self._finish_timing(timing)
                     return
                 self.confirmed.append(f"{cmd.as_written} (refused: background mode)")
-                can_open = self.cfg.app_client and resolve_platform(self.cfg.platform) == "macos"
+                can_open = self.cfg.app_client and (self.cfg.can_open or resolve_platform(self.cfg.platform) == "macos")
                 how = (
                     'To launch or switch to an app write open "App Name".'
                     if can_open
@@ -1520,7 +1529,9 @@ class Brain:
                 self._opened = None
             else:
                 self._opened = res.opened_app or cmd.args["text"]
-            if self.cfg.background and res.opened_kind == "app":
+            if self.cfg.follow and not self.cfg.dry_run:
+                self.feedback.append(FOLLOW_OPENED.format(line=cmd.as_written))
+            elif self.cfg.background and res.opened_kind == "app":
                 # Background never brings an app forward, so the next
                 # screenshot still shows the old app in front. Without this a
                 # model opened the app again and again ("switch to safari"
@@ -1808,6 +1819,7 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            can_open=self.cfg.can_open,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(

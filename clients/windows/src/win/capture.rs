@@ -380,6 +380,11 @@ fn intersect(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
 }
 
 impl Capture for WinCapture {
+    fn retarget(&mut self, target: TargetBinding) {
+        self.target = Some(target);
+        self.streams.clear();
+    }
+
     fn refresh(&mut self) {
         self.refresh_layout();
     }

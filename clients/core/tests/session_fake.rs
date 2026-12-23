@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use airborne_client_core::backend::{AxAction, Input};
+use airborne_client_core::backend::{AxAction, Input, OpenKind, Opened, Place};
 use airborne_client_core::fakes::{self, FakeHandles};
 use airborne_client_core::media;
 use airborne_client_core::plan::PlannedEvent;
@@ -1041,4 +1041,166 @@ fn off_target_window_hints_stay_gated_to_exact_windows_background_post_failures(
     );
     assert_eq!(r[0]["error"], "no_target_app");
     assert!(c.refusal_hints().next().is_none());
+}
+
+const OTHER: TargetBinding = TargetBinding {
+    pid: 5151,
+    start_time: 9,
+};
+
+/// A session that can open "Notepad" (OTHER), as the Windows app has.
+fn opening(mode: Mode, bound: bool, follow: bool) -> (Client<MemTransport>, Brain, FakeHandles, Value) {
+    let (client_end, brain_end) = mem_pair();
+    let (mut backends, handles) = fakes::backends(bound.then_some(APP));
+    let mut capture = fakes::FakeCapture::new();
+    for owner in [APP, OTHER] {
+        capture.windows.push(airborne_client_core::privacy::WindowInfo {
+            owner,
+            rect: [100.0, 100.0, 800.0, 500.0],
+            on_screen: true,
+        });
+    }
+    capture.owner = bound.then_some(APP);
+    capture.moved = handles.moved.clone();
+    capture.protected = handles.protected.clone();
+    backends.capture = Box::new(capture);
+    handles.alive.borrow_mut().insert(OTHER.pid, OTHER.start_time);
+    let notepad = Opened {
+        kind: OpenKind::App,
+        name: "Notepad".into(),
+        app: Some(OTHER),
+    };
+    *handles.apps.borrow_mut() = Some([("Notepad".to_string(), notepad)].into());
+    let mut cfg = ClientConfig::new("airborne-test/0.1");
+    cfg.mode = mode;
+    cfg.drive_consent = mode == Mode::Drive;
+    cfg.follow = follow;
+    if bound {
+        cfg.scope = CaptureScope::Private {
+            display: 1,
+            binding: APP,
+            name: "FixtureApp".into(),
+        };
+    }
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "airborne/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    (c, brain, handles, create)
+}
+
+fn line(id: &str, line: &str, mode: Mode) -> Value {
+    json!({"cmd_id": id, "line": line, "frame_seq": 1, "mode": mode.as_str()})
+}
+
+#[test]
+fn open_moves_a_background_session_to_that_app_and_only_that_app() {
+    let (mut c, mut brain, h, create) = opening(Mode::Background, true, true);
+    let caps = create["capabilities"].as_array().unwrap();
+    assert!(
+        caps.contains(&json!("follow")) && caps.contains(&json!("open")),
+        "{caps:?}"
+    );
+    assert!(c.capture_once().unwrap());
+    while !brain.idle() {}
+    *h.slow.borrow_mut() = 1;
+    brain.say(
+        "computer.commands",
+        json!({"cmds": [line("c1", "open \"Notepad\"", Mode::Background), line("c2", "click 640 360", Mode::Background)]}),
+    );
+    c.pump(T).unwrap();
+    assert!(brain.idle(), "its window has not shown yet");
+    c.pump(Duration::from_millis(5)).unwrap();
+    assert!(brain.idle());
+    c.pump(Duration::from_millis(5)).unwrap();
+    let r = brain.expect("computer.command.results")["results"].clone();
+    assert_eq!(
+        r[0]["observed"],
+        json!({"via": "open", "open": "app", "target_app": "Notepad"})
+    );
+    // A point of the old app's picture never lands in the new one.
+    assert_eq!(r[1]["error"], json!("no_frame_mapping"));
+    assert!(h.posted.borrow().is_empty());
+    assert_eq!(*h.moved.borrow(), vec![OTHER]);
+    assert_eq!(c.cfg.scope.binding(), Some(OTHER));
+    assert!(c.capture_once().unwrap(), "{:?}", c.log);
+    assert_eq!(h.ax_reads.borrow().last(), Some(&OTHER));
+}
+
+#[test]
+fn background_can_start_with_nothing_open() {
+    let (mut c, mut brain, h, _) = opening(Mode::Background, false, true);
+    assert!(c.capture_once().unwrap());
+    while !brain.idle() {}
+    let r = command(&mut brain, &mut c, json!([line("c0", "type \"x\"", Mode::Background)]));
+    assert_eq!(r[0]["error"], json!("no_target_app"));
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([line("c1", "open \"Paint\"", Mode::Background)]),
+    );
+    assert_eq!(r[0]["error"], json!("open_not_found"));
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([line("c2", "open \"Notepad\"", Mode::Background)]),
+    );
+    assert_eq!(r[0]["observed"]["target_app"], json!("Notepad"));
+    assert!(c.capture_once().unwrap(), "{:?}", c.log);
+    assert!(h.posted.borrow().is_empty());
+}
+
+#[test]
+fn private_mode_guide_and_protected_apps_are_never_left_or_opened() {
+    let open = |m| json!([line("c1", "open \"Notepad\"", m)]);
+    // Private mode: the user chose one app.
+    let (mut c, mut brain, h, create) = opening(Mode::Background, true, false);
+    assert!(!create["capabilities"].as_array().unwrap().contains(&json!("follow")));
+    let r = command(&mut brain, &mut c, open(Mode::Background));
+    assert_eq!(r[0]["error"], json!("off_target_app"));
+    assert!(h.moved.borrow().is_empty());
+    let (mut c, mut brain, ..) = opening(Mode::Guide, false, false);
+    let r = command(&mut brain, &mut c, open(Mode::Guide));
+    assert_eq!(r[0]["error"], json!("bad_command: guide mode never acts"));
+    // A bank's window: not even looked at.
+    let (mut c, mut brain, h, _) = opening(Mode::Background, true, true);
+    h.protected.borrow_mut().push(Place::App(OTHER));
+    let r = command(&mut brain, &mut c, open(Mode::Background));
+    assert!(r[0]["error"].as_str().unwrap().contains("protected window"));
+    assert_eq!(c.cfg.scope.binding(), Some(APP));
+}
+
+#[test]
+fn drive_names_the_app_and_dry_run_only_finds_it() {
+    let (mut c, mut brain, ..) = opening(Mode::Drive, false, false);
+    let r = command(&mut brain, &mut c, json!([line("c1", "open \"Notepad\"", Mode::Drive)]));
+    assert_eq!(
+        r[0]["observed"],
+        json!({"via": "open", "open": "app", "opened_app": "Notepad"})
+    );
+    let (mut c, mut brain, ..) = opening(Mode::DryRun, false, false);
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([line("c1", "open \"Notepad\"", Mode::DryRun)]),
+    );
+    assert_eq!(r[0]["observed"]["via"], json!("dry-run"));
+    let r = command(&mut brain, &mut c, json!([line("c2", "open \"Paint\"", Mode::DryRun)]));
+    assert_eq!(r[0]["error"], json!("open_not_found"));
+}
+
+#[test]
+fn stop_while_an_app_starts_ends_the_wait() {
+    let (mut c, mut brain, h, _) = opening(Mode::Background, true, true);
+    *h.slow.borrow_mut() = 1000;
+    brain.say(
+        "computer.commands",
+        json!({"cmds": [line("c1", "open \"Notepad\"", Mode::Background)]}),
+    );
+    c.pump(T).unwrap();
+    c.stop().unwrap();
+    c.pump(Duration::from_millis(5)).unwrap();
+    assert_eq!(c.cfg.scope.binding(), Some(APP));
+    assert!(h.moved.borrow().is_empty());
 }

@@ -136,6 +136,24 @@ OPEN_COMMAND_LINE = (
     "copy X Y W H              (copy that part of the screenshot to the clipboard as a picture; paste it with press cmd+v)\n"
 )
 
+_WINDOWS_START_LINE = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."""
+_WINDOWS_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Notepad", open "Chrome", open "Downloads"). Never use the win key or alt+tab for that.
+- Prefer keyboard shortcuts inside an app: ctrl+l focuses a browser address bar, ctrl+t opens a new tab."""
+OPEN_COMMANDS = (
+    'open "https://example.com" (in the default browser)\n'
+    'open "Name"               (open an app or folder, or switch to an app: open "Notepad")\n'
+)
+
+# The Windows app in Background: it sees and acts in one app at a time, and
+# `open` moves it to another (capability `follow`).
+FOLLOW_HINT = (
+    "Mode: background. You see and act in one app at a time, while the user keeps their own pointer and keyboard; "
+    "the rest of the screen is black or missing. Keys go only to that app, so system-wide shortcuts (the win key, "
+    'alt+tab) do nothing. To work in another app or folder, write open "Name": from the next screenshot on you '
+    "see and act in that one, and no longer in the one before. Before you switch, save what you need from this app "
+    'with note "...", and go back with open "Name" when the task needs it.'
+)
+
 # Background mode acts inside one app at a time without the user's focus or
 # pointer. Said every turn, because a model's habit is Spotlight first.
 BACKGROUND_HINT = (
@@ -261,11 +279,14 @@ def system_prompt(
     app_client: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
+    can_open: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
     app_client: the Airborne app executes the lines (it has `open "Name"`):
     on macOS the prompt lists it and stops suggesting Spotlight.
+
+    can_open: a client off macOS that also has it (capability `open`).
 
     pointer: add the `point "..."` line. Its instruction carries no
     coordinates, so it reads the same in every space.
@@ -285,6 +306,10 @@ def system_prompt(
     if app_client and not guide and platform == "macos":
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
+        )
+    elif app_client and not guide and can_open:
+        prompt = prompt.replace(_WINDOWS_START_LINE, _WINDOWS_OPEN_LINES).replace(
+            "wait MS ", OPEN_COMMANDS + "wait MS ", 1
         )
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
