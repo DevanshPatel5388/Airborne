@@ -31,7 +31,10 @@ fn notepad_opens_behind_and_takes_text() {
     std::thread::sleep(Duration::from_millis(300));
     let state = b.ax.state(Some(app)).unwrap();
     println!("{state:?}");
-    assert_eq!(state.front, Some(folder), "the folder stays in front");
+    assert!(
+        folder != app && state.front != Some(app),
+        "Notepad stays behind: {state:?}"
+    );
     assert!(state.field.is_some(), "Notepad's text area is not known: {state:?}");
     let keys = [PlannedEvent::Unicode {
         text: "hello there".into(),

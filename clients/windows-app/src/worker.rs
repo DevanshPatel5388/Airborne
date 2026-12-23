@@ -98,6 +98,8 @@ pub trait Host {
 }
 
 const FRAME_EVERY: Duration = Duration::from_millis(400);
+/// Where typing would go, between two pictures.
+const STATE_EVERY: Duration = Duration::from_millis(250);
 /// A recording nothing came of, or a request the brain never took up.
 const QUIET: Duration = Duration::from_secs(40);
 /// The brain has its own step and time limits; this only ends a lost one.
@@ -150,6 +152,7 @@ struct Task {
     open: Vec<String>,
     frame_at: Option<Instant>,
     frame_cost: Duration,
+    state_at: Option<Instant>,
     /// Points of commands on their way: cmd_id and where.
     points: Vec<(String, Pt)>,
 }
@@ -490,8 +493,14 @@ impl<H: Host> Worker<H> {
             if let Some(t) = &mut self.task {
                 t.frame_cost = start.elapsed();
                 t.frame_at = Some(Instant::now());
+                t.state_at = t.frame_at;
             }
             if let Some(Err(e)) = done {
+                self.lost(e);
+            }
+        } else if t.state_at.is_none_or(|at| at.elapsed() >= STATE_EVERY) {
+            t.state_at = Some(Instant::now());
+            if let Some(Err(e)) = self.conn.as_mut().map(|c| c.c.report_state()) {
                 self.lost(e);
             }
         }

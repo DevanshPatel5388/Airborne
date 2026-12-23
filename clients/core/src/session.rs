@@ -1005,8 +1005,9 @@ impl<T: Transport> Client<T> {
     }
 
     /// After every picture: where typing would go now. The brain counts a
-    /// report only when it names the last command, so it is sent each time.
-    fn report_state(&mut self) -> Result<(), String> {
+    /// report only when it names the last command, so it is sent each time,
+    /// and between pictures when those take long.
+    pub fn report_state(&mut self) -> Result<(), String> {
         let target = self.binding();
         if self.cfg.mode.posts_nothing() || target.is_some_and(|t| self.b.capture.protected(Place::App(t))) {
             return Ok(());

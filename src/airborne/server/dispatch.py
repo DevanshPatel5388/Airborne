@@ -392,8 +392,9 @@ RECOVERY_HINTS = {
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 # After an `open` the client followed: it answered only once the new window had
-# settled, so every report that names that command (`after_cmd`) is late enough.
-FOLLOWED_REPORT_LAG_S = 0.0
+# settled, so a report that names that command (`after_cmd`) is late enough
+# whenever it arrives. Its arrival time says nothing more.
+FOLLOWED_REPORT_LAG_S = float("-inf")
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 

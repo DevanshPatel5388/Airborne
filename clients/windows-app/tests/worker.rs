@@ -6,9 +6,9 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use airborne_app::data::Settings;
@@ -136,6 +136,9 @@ impl Host for Fake {
         }))
     }
 }
+
+/// One acting task at a time on a computer: the brain refuses a second.
+static ACTING: Mutex<()> = Mutex::new(());
 
 struct Rig {
     tx: Sender<Cmd>,
@@ -334,6 +337,7 @@ fn talking_sends_the_recording_and_the_transcript_runs() {
 
 #[test]
 fn one_background_task_works_in_two_apps() {
+    let _one = ACTING.lock().unwrap_or_else(|e| e.into_inner());
     let script = "open \"Paint\"\n---\nnote \"seen\"\nopen \"Notepad\"\n---\nwait 600\n---\ntype \"hello there you\"\n---\ndone \"both\"\n";
     let Some(r) = scripted("fake:two", Some(script), |s| s.mode = "background".into()) else {
         return;
@@ -369,6 +373,7 @@ fn one_background_task_works_in_two_apps() {
 
 #[test]
 fn an_app_that_is_not_there_is_said_to_be_missing() {
+    let _one = ACTING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(r) = scripted("fake:demo", Some("done \"x\"\n"), |s| {
         s.mode = "drive".into();
         s.drive_consent = true;
