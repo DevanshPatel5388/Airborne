@@ -61,3 +61,17 @@ def test_open_moves_the_session_and_says_so(monkeypatch):
 def test_only_a_following_client_with_a_plain_name_moves_it(monkeypatch, caps, name):
     (app, _), _ = run(monkeypatch, caps, {"via": "open", "open": "app", "target_app": name})
     assert app != name
+
+
+def test_the_demo_model_never_acts_in_the_users_real_apps(monkeypatch):
+    async def go():
+        async with client("background", platform="windows", capabilities=["open", "follow"], target_app="Notepad") as (
+            ws,
+            s,
+        ):
+            assert not s.scripted_ok("background") and s.scripted_ok("dry-run")
+            monkeypatch.setenv("AIRBORNE_FAKE_SCRIPT_FILE", "a-test.txt")
+            assert s.scripted_ok("background")
+
+    monkeypatch.delenv("AIRBORNE_FAKE_SCRIPT_FILE", raising=False)
+    asyncio.run(go())

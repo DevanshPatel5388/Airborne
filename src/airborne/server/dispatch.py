@@ -354,15 +354,19 @@ class WireSink(Executor):
         )
         result = ExecResult(cmd, posted_t=s.clock.now(), posted_client_t=client_t)
         observed = reply.get("observed")
+        followed = False
         if cmd.verb == "open" and isinstance(observed, dict) and observed.get("open") in OPEN_KINDS:
             result.opened_kind = observed["open"]
         if cmd.verb == "open" and isinstance(observed, dict) and s.follows:
             # Before any frame of the app it opened: the client sends in order.
             s.retarget(observed.get("target_app"))
+            followed = True
         if cmd.verb == "open" and s.mode == "drive" and isinstance(observed, dict):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:
                 result.opened_app = display
+        if cmd.verb in MUTATING:
+            s.focus_lag = FOLLOWED_REPORT_LAG_S if followed else FOCUS_REPORT_LAG_S
         return result
 
 
@@ -387,6 +391,9 @@ RECOVERY_HINTS = {
     "and ask the user to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
+# After an `open` the client followed, it waited for the new window to settle
+# before it answered, so a shorter wait is enough.
+FOLLOWED_REPORT_LAG_S = 0.2
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 
@@ -484,7 +491,7 @@ class SessionBrain(Brain):
         Also, a report counts only once it arrived FOCUS_REPORT_LAG_S after
         that line ran."""
         s = self.executor.s
-        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
+        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + s.focus_lag:
             return None
         f = s.state.get("ax_focus")
         if not isinstance(f, dict):

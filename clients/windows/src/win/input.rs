@@ -19,10 +19,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx, GUITHREADINFO, GetCursorPos,
-    GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId, PostMessageW,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
+    CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx, EnumChildWindows, GUITHREADINFO,
+    GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId, IsWindowVisible,
+    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
 };
+
+use windows::core::BOOL;
 
 use super::{monitor, open, probe};
 use crate::background::{self, Msg};
@@ -49,6 +51,27 @@ fn owned_by(h: HWND, target: TargetBinding) -> bool {
     !h.0.is_null() && probe::pid_of(h) == target.pid && probe::start_time(target.pid) == Some(target.start_time)
 }
 
+/// The one editor of a window that never had the focus (Notepad opened
+/// behind another app). Null when there is none, or more than one.
+fn editor(top: HWND) -> HWND {
+    unsafe extern "system" fn each(h: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: `found` is the vector below, alive during the call.
+        let found = unsafe { &mut *(found.0 as *mut Vec<isize>) };
+        let class = probe::class_name(h).to_ascii_lowercase();
+        // SAFETY: plain queries on a window handle.
+        if (class == "edit" || class.starts_with("richedit")) && unsafe { IsWindowVisible(h) }.as_bool() {
+            found.push(h.0 as isize);
+        }
+        true.into()
+    }
+    let mut found: Vec<isize> = Vec::new();
+    // SAFETY: the callback only runs during this call.
+    unsafe {
+        let _ = EnumChildWindows(Some(top), Some(each), LPARAM(&mut found as *mut _ as isize));
+    }
+    probe::hwnd(if let [one] = found[..] { one } else { 0 })
+}
+
 /// The target's control that takes keys: the thread's focus window; when
 /// that is null (the app is in the background, so Windows reports no
 /// focus), the caret's window, then the thread's active window, then the
@@ -69,9 +92,9 @@ pub(super) fn focus_window(target: TargetBinding) -> Result<HWND, String> {
             ..Default::default()
         };
         let candidates = if GetGUIThreadInfo(thread, &mut gui).is_ok() {
-            [gui.hwndFocus, gui.hwndCaret, gui.hwndActive].map(|h| h.0 as isize)
+            [gui.hwndFocus, gui.hwndCaret, editor(top), gui.hwndActive].map(|h| h.0 as isize)
         } else {
-            [0; 3]
+            [0, 0, editor(top).0 as isize, 0]
         };
         let h = probe::hwnd(winlist::first_window(&candidates, top.0 as isize));
         if !owned_by(h, target) {

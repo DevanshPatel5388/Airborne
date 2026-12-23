@@ -22,6 +22,7 @@ public static class W {
   public static void Keys(params byte[] k) { foreach (var v in k) { keybd_event(v,0,0,UIntPtr.Zero); System.Threading.Thread.Sleep(30);} System.Threading.Thread.Sleep(60); Array.Reverse(k); foreach (var v in k) keybd_event(v,0,2,UIntPtr.Zero); }
 }
 "@
+Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l);' -Name F -Namespace U
 [W]::SetProcessDPIAware() | Out-Null
 $script:Bad = @()
 function Check($ok, $what) { if ($ok) { Write-Host "ok    $what" } else { Write-Host "FAIL  $what"; $script:Bad += $what } }
@@ -108,6 +109,8 @@ Stop-App
 
 function Ask($text) {
   if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); $null = Until "the panel is back" 5 { Seen "Airborne" }; Start-Sleep -Milliseconds 600 }
+  $f = [U.F]::GetForegroundWindow(); $a = [W]::FindWindowW("AirborneWindow", "Airborne")
+  if ($f -ne $a) { Write-Host "note: the panel is not in front when '$text' is typed" }
   [System.Windows.Forms.SendKeys]::SendWait("$text{ENTER}")
 }
 function Note-Window { Get-Process notepad -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1 }
@@ -145,7 +148,6 @@ foreach ($m in "background", "drive") {
 }
 
 Write-Host "`n== Opening things: nothing open, two apps in one task, in the background"
-Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l);' -Name F -Namespace U
 function Steps { $t = Tasks; if ($t.Count) { Write-Host ("$($t[0].state): " + (@($t[0].steps | ForEach-Object { "$($_.text) [$($_.status)]" }) -join ', ') + " / " + (@($t[0].notes) -join " | ")) } }
 function Note-Text {
   if (-not (Note-Window)) { return "" }
@@ -154,7 +156,7 @@ function Note-Text {
 }
 function Folders { @((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationURL }) }
 $script = Join-Path $env:TEMP "airborne-script.txt"
-'open "Downloads"', '---', 'note "seen"', 'open "Notepad"', '---', 'type "hello from the second app"', '---', 'done "both apps used"' | Set-Content $script -Encoding ascii
+'open "Downloads"', '---', 'note "seen"', 'open "Notepad"', '---', 'wait 600', '---', 'type "hello from the second app"', '---', 'done "both apps used"' | Set-Content $script -Encoding ascii
 $env:AIRBORNE_FAKE_SCRIPT_FILE = $script
 Folders | ForEach-Object { $_.Quit() }
 Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $true; mode = "background" })
@@ -178,7 +180,7 @@ $null = Until "the panel opens" 30 { Seen "Airborne" }
 Start-Sleep 3
 $n = 0
 foreach ($what in "open notepad", "open my downloads folder", "open notepad", "open zzqqx") {
-  $n++; Ask $what
+  $n++; Ask $what; Start-Sleep -Milliseconds 150; (Shot "14-ask-$n").Dispose()
   $null = Until "'$what' ends" 40 { $t = Tasks; $t.Count -ge $n -and $t[0].state -in "done", "stopped" }
   Steps; Start-Sleep -Milliseconds 700; (Shot "14-open-$n").Dispose()
   if ($what -eq "open notepad") { Check ((Note-Window) -and [U.F]::GetForegroundWindow() -eq (Note-Window).MainWindowHandle) "Notepad is in front" }

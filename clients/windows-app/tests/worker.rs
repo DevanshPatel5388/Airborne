@@ -357,3 +357,20 @@ fn one_background_task_works_in_two_apps() {
     );
     assert!(states.count() > 0, "{all:?}");
 }
+
+#[test]
+fn an_app_that_is_not_there_is_said_to_be_missing() {
+    let Some(r) = scripted("fake:demo", Some("done \"x\"\n"), |s| {
+        s.mode = "drive".into();
+        s.drive_consent = true;
+    }) else {
+        return;
+    };
+    r.run("open zzqqx");
+    let all = r.until_end(Some(true));
+    assert!(
+        all.iter()
+            .any(|o| matches!(o, Out::Event(e) if e.contains("no app or folder by that name"))),
+        "{all:#?}"
+    );
+}

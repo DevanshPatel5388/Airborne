@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import math
 import struct
 import sys
@@ -366,6 +367,7 @@ class Session:
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
         self.elements = ElementStore()  # accessibility element tables (ax.elements)
+        self.focus_lag = 1.2  # dispatch.FOCUS_REPORT_LAG_S; shorter after an `open` the client followed
         # Acting modes: earlier tasks and how they ended, oldest first, so
         # "make it bigger" or "go back to the game" means something. Part of
         # the user's Memory: kept only while memory is on (memory.set with
@@ -447,9 +449,12 @@ class Session:
         Guide always (Guide never sends input). Otherwise only background
         mode for a client that limits capture and input to one declared app
         (`target_app`, e.g. FixtureApp in tests and benches): events then go
-        to that app's pid and nowhere else."""
+        to that app's pid and nowhere else. A client that follows `open` works
+        in the user's real apps: only a script file, set by a test, runs there."""
         return mode in ("dry-run", "guide") or (
-            mode == "background" and bool(self.target_app or self.follows) and not self.local
+            mode == "background"
+            and not self.local
+            and (bool(os.environ.get("AIRBORNE_FAKE_SCRIPT_FILE")) if self.follows else bool(self.target_app))
         )
 
     @property
