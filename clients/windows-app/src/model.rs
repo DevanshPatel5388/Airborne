@@ -271,6 +271,11 @@ impl App {
                 }
             }
             Out::Preview(p) => self.buddy.preview(p, now),
+            Out::Failed(id) => {
+                if let Some(s) = self.steps().iter_mut().find(|s| s.id == id) {
+                    s.status = "failed".into();
+                }
+            }
             Out::Withdrawn => self.buddy.cancel_preview(now),
             Out::Acted(p) => self.buddy.acted(p, now),
             Out::Point(p, label) => {

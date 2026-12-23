@@ -382,4 +382,8 @@ fn an_app_that_is_not_there_is_said_to_be_missing() {
             .any(|o| matches!(o, Out::Event(e) if e.contains("no app or folder by that name"))),
         "{all:#?}"
     );
+    assert!(
+        all.iter().any(|o| matches!(o, Out::Failed(_))),
+        "its step is not shown as done"
+    );
 }

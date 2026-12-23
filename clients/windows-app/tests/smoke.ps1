@@ -187,7 +187,8 @@ foreach ($what in "open notepad", "open my downloads folder", "open notepad", "o
 }
 Check (@(Get-Process notepad -ErrorAction SilentlyContinue).Count -eq 1) "an open Notepad is used, not started twice"
 Check (@(Folders | Where-Object { $_.LocationURL -like "*Downloads*" }).Count -gt 0) "the Downloads folder opened"
-Check (@(Tasks)[0].state -eq "stopped" -or "$(@(Tasks)[0].notes)" -ne "") "an app that is not there is said to be missing"
+$t = Tasks
+Check ($t[0].state -eq "stopped" -and $t[0].steps[0].status -eq "failed" -and "$($t[0].notes)" -match "no app or folder") "an app that is not there is said to be missing"
 Stop-App
 Folders | ForEach-Object { $_.Quit() }
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force

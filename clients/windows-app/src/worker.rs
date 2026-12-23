@@ -63,6 +63,8 @@ pub enum Out {
     Preview(Pt),
     /// The previewed line was withdrawn.
     Withdrawn,
+    /// This line was refused or failed here: its step is no success.
+    Failed(String),
     /// A line ran at this point.
     Acted(Pt),
     /// Guide mode shows something there.
@@ -135,6 +137,8 @@ struct Conn {
     key: (Mode, bool),
     events: Rc<RefCell<VecDeque<String>>>,
     memory: String,
+    /// Results already looked at.
+    judged: usize,
 }
 
 #[derive(Default)]
@@ -428,6 +432,7 @@ impl<H: Host> Worker<H> {
             key,
             events,
             memory: String::new(),
+            judged: 0,
         })
     }
 
@@ -457,6 +462,15 @@ impl<H: Host> Worker<H> {
         for e in &events {
             self.follow(e);
             self.tell(Out::Event(e.clone()));
+        }
+        let mut failed = Vec::new();
+        if let Some(c) = &mut self.conn {
+            let new = c.c.results.get(c.judged..).unwrap_or_default();
+            failed.extend(new.iter().filter(|r| !r.ok).map(|r| r.cmd_id.clone()));
+            c.judged = c.c.results.len();
+        }
+        for id in failed {
+            self.tell(Out::Failed(id));
         }
         if let Err(e) = got {
             return self.lost(e);
