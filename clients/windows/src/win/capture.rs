@@ -9,11 +9,13 @@
 //! system's own live indicator, next to the client's disclosure line.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use airborne_client_core::backend::{Capture, Frame, Place};
 use airborne_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo};
 use airborne_client_core::protocol::DisplayInfo;
+use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
     Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
@@ -132,44 +134,60 @@ impl D3d {
     }
 }
 
+/// One held here, one arriving, one spare.
+const BUFFERS: i32 = 3;
+
 /// One open capture: an item (monitor or window), its frame pool and session,
 /// and the last frame (Windows only sends a frame when something changed).
 struct Stream {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
+    /// Filled as frames arrive. The pool holds a few and Windows drops what
+    /// comes while all of them wait, so frames left there grow old: the
+    /// picture would be older than the windows the masking looks at.
+    newest: Newest,
     last: Option<Bgra>,
 }
+
+type Newest = Arc<Mutex<Option<Direct3D11CaptureFrame>>>;
 
 impl Stream {
     fn open(d3d: &D3d, item: GraphicsCaptureItem) -> Result<Stream, String> {
         let size = item.Size().map_err(err("item size"))?;
-        let pool =
-            Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d.winrt, FORMAT, 2, size).map_err(err("frame pool"))?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d.winrt, FORMAT, BUFFERS, size)
+            .map_err(err("frame pool"))?;
+        let newest = Newest::default();
+        let slot = newest.clone();
+        // On a thread of Windows' own; it ends with the pool.
+        let arrived = TypedEventHandler::new(move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
+            if let Some(f) = pool.as_ref().and_then(|p| p.TryGetNextFrame().ok()) {
+                let old = slot.lock().unwrap_or_else(|e| e.into_inner()).replace(f);
+                if let Some(old) = old {
+                    let _ = old.Close();
+                }
+            }
+            Ok(())
+        });
+        pool.FrameArrived(&arrived).map_err(err("frame event"))?;
         let session = pool.CreateCaptureSession(&item).map_err(err("session"))?;
         session.StartCapture().map_err(err("start"))?;
         Ok(Stream {
             pool,
             session,
             size,
+            newest,
             last: None,
         })
     }
 
-    /// The last queued frame; the ones before it are given back.
-    fn drain(&self) -> Option<Direct3D11CaptureFrame> {
-        let mut newest = None;
-        while let Ok(f) = self.pool.TryGetNextFrame() {
-            if let Some(old) = newest.replace(f) {
-                let _ = old.Close();
-            }
-        }
-        newest
+    /// The newest frame since the last call, if the screen changed.
+    fn take(&self) -> Option<Direct3D11CaptureFrame> {
+        self.newest.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
-    /// The newest frame: drain what Windows queued, keep the last, read it
-    /// back. Waits for the first frame; later, an unchanged screen reuses the
-    /// previous one.
+    /// The screen as it is now: the newest frame, read back. Waits for the
+    /// first one; later, an unchanged screen reuses the previous one.
     fn latest(&mut self, d3d: &D3d) -> Result<&Bgra, String> {
         let deadline = Instant::now()
             + if self.last.is_none() {
@@ -178,19 +196,15 @@ impl Stream {
                 Duration::ZERO
             };
         loop {
-            let mut newest = self.drain();
-            // The pool holds two frames. While both wait here Windows drops
-            // newer ones, so what was queued can be from the middle of a
-            // change (a window fading in, text half drawn that recognition
-            // cannot read yet). Now that a buffer is free, take what follows
-            // until the screen settles. An unchanged screen skips this.
-            if newest.is_some() {
-                for _ in 0..SETTLE_ROUNDS {
-                    std::thread::sleep(SETTLE);
-                    let Some(f) = self.drain() else { break };
-                    if let Some(old) = newest.replace(f) {
-                        let _ = old.Close();
-                    }
+            // What changed just before this call (a window that closed, text
+            // half drawn) is still on its way from the compositor: wait for
+            // it, and go on while more arrives, until the screen settles.
+            let mut newest = self.take();
+            for _ in 0..SETTLE_ROUNDS {
+                std::thread::sleep(SETTLE);
+                let Some(f) = self.take() else { break };
+                if let Some(old) = newest.replace(f) {
+                    let _ = old.Close();
                 }
             }
             if let Some(f) = newest {
@@ -210,7 +224,7 @@ impl Stream {
                     if content.Width != self.size.Width || content.Height != self.size.Height {
                         // The window or monitor changed size: new buffers for the next frames.
                         self.pool
-                            .Recreate(&d3d.winrt, FORMAT, 2, content)
+                            .Recreate(&d3d.winrt, FORMAT, BUFFERS, content)
                             .map_err(err("recreate"))?;
                         self.size = content;
                     }
@@ -231,6 +245,9 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         let _ = self.session.Close();
+        if let Some(f) = self.take() {
+            let _ = f.Close();
+        }
         let _ = self.pool.Close();
     }
 }

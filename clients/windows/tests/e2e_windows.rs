@@ -493,7 +493,7 @@ fn private_data_is_black_in_the_picture_and_the_rest_is_not() {
     let t = Instant::now();
     b.capture.grab(1, &plan).unwrap();
     eprintln!("masking e2e: first frame took {} ms", t.elapsed().as_millis());
-    let _fx = fixture_with(&["--private-data"]);
+    let fx = fixture_with(&["--private-data"]);
     std::thread::sleep(Duration::from_millis(1500));
     for n in 0..3 {
         let t = Instant::now();
@@ -540,5 +540,15 @@ fn private_data_is_black_in_the_picture_and_the_rest_is_not() {
     assert!(
         !b.capture.protected(Place::Point([200.0, 340.0])),
         "a click on the button"
+    );
+    // The bank's window closes and a picture is taken at once: Windows may
+    // still show it, so its place stays covered in that one.
+    drop(fx);
+    let f = b.capture.grab(1, &plan).unwrap();
+    let seen = brightness(&f.jpeg, "closed", &[[600, 160, 300, 200]]);
+    assert!(
+        seen[0] < 25.0,
+        "the bank window's place shows right after it closed ({})",
+        seen[0]
     );
 }

@@ -206,8 +206,9 @@ impl Masker {
         let mut boxes = self.text(img, origin)?;
         let mut now = self.look(only);
         let mut screen = self.fields(&mut now.0, origin, [i64::from(img.width), i64::from(img.height)]);
-        // A window that moved or closed during the capture is covered in both places.
-        for look in [&before.0, &now.0] {
+        // A window that moved or closed during the capture, or just before it,
+        // is covered in every place it was.
+        for look in [&self.seen, &before.0, &now.0] {
             for (i, w) in look.iter().enumerate().filter(|(_, w)| w.protected) {
                 screen.extend(mask::visible(w.rect, &covers(look, i)));
             }
