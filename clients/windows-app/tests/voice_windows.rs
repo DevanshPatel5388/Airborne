@@ -32,13 +32,20 @@ fn windows_turns_speech_into_text_on_this_pc() {
         assert!(hear::words(&[0; 4800], "en").is_err(), "and it says so");
         return;
     }
-    let Some(pcm) = spoken("open the calculator") else {
-        println!("SKIPPED: no voice on this Windows");
-        return;
-    };
-    let words = hear::words(&pcm, "en").expect("it runs").to_lowercase();
-    println!("HEARD: {words:?}");
-    assert!(words.contains("calculator"), "{words}");
+    for (text, word) in [
+        ("open the calculator", "calculator"),
+        ("scroll down", "down"),
+        ("search for the weather in Toronto", "weather"),
+    ] {
+        let Some(pcm) = spoken(text) else {
+            println!("SKIPPED: no voice on this Windows");
+            return;
+        };
+        let at = std::time::Instant::now();
+        let words = hear::words(&pcm, "en").expect("it runs").to_lowercase();
+        println!("HEARD: {words:?} for {text:?} in {:?}", at.elapsed());
+        assert!(words.contains(word), "{words}");
+    }
     assert_eq!(hear::words(&vec![0; 96_000], "en").expect("silence"), "");
 }
 

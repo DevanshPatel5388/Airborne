@@ -7,8 +7,8 @@ use windows::Win32::Globalization::LocaleNameToLCID;
 use windows::Win32::Media::Audio::{WAVE_FORMAT_PCM, WAVEFORMATEX};
 use windows::Win32::Media::Speech::{
     IEnumSpObjectTokens, ISpObjectToken, ISpObjectTokenCategory, ISpRecoResult, ISpRecognizer, ISpStream,
-    SPCAT_RECOGNIZERS, SPEI_END_SR_STREAM, SPEI_RECOGNITION, SPEVENT, SPLO_STATIC, SPRS_ACTIVE, SPRST_ACTIVE_ALWAYS,
-    SpInprocRecognizer, SpObjectTokenCategory, SpStream,
+    SPCAT_RECOGNIZERS, SPEI_END_SR_STREAM, SPEI_RECOGNITION, SPET_LPARAM_IS_OBJECT, SPEVENT, SPLO_STATIC, SPRS_ACTIVE,
+    SPRST_ACTIVE_ALWAYS, SpInprocRecognizer, SpObjectTokenCategory, SpStream,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::SHCreateMemStream;
@@ -133,8 +133,7 @@ fn recognize(token: &ISpObjectToken, sound: &[u8]) -> Result<String> {
                 // The event's number is in the low half, what it carries in the high one.
                 let (id, carries) = (e._bitfield & 0xFFFF, e._bitfield >> 16);
                 over |= id == SPEI_END_SR_STREAM.0;
-                const OBJECT: i32 = 3; // SPET_LPARAM_IS_OBJECT
-                if carries != OBJECT || e.lParam.0 == 0 {
+                if carries != SPET_LPARAM_IS_OBJECT.0 || e.lParam.0 == 0 {
                     continue;
                 }
                 let object = windows::core::IUnknown::from_raw(e.lParam.0 as *mut _);

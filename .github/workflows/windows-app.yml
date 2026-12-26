@@ -37,6 +37,9 @@ jobs:
         run: |
           $env:AIRBORNE_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path
           cargo test --locked --manifest-path clients/Cargo.toml -p airborne-app
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Again, to show what Windows heard.
+          cargo test --locked --manifest-path clients/Cargo.toml -p airborne-app --test voice_windows -- --nocapture
       # No build is kept when private data shows in a single picture.
       - name: Private data stays out of every picture
         shell: bash
