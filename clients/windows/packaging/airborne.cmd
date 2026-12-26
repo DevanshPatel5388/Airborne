@@ -114,9 +114,9 @@ if /i "%MODE%"=="background" (
 if /i "%MODE%"=="drive" (
   set "ALLOW="
   set /p "ALLOW=Drive moves the real mouse and keyboard. Type YES to allow: "
-  if /i not "%ALLOW%"=="YES" goto ask
-  set "EXTRA=--confirm ask --allow-drive"
 )
+if /i "%MODE%"=="drive" if /i not "%ALLOW%"=="YES" goto ask
+if /i "%MODE%"=="drive" set "EXTRA=--confirm ask --allow-drive"
 rem Delayed expansion keeps & | < > ^ in the task as text; quotes are dropped
 rem so the task stays one argument.
 setlocal EnableDelayedExpansion

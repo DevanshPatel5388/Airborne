@@ -13,7 +13,7 @@ clean Windows does not have.
 what the sources say. It fails unless the package has:
   - the launchers, the client, the brain's python.exe and LICENSE.txt, at
     their paths under the install folder;
-  - the Start menu entry "Airborne" running airborne.cmd;
+  - the Start menu entry "Airborne" opening bin\\Airborne.exe;
   - bin\\ added to PATH;
   - the setup pages (license, progress, a last page naming the folder);
   - the upgrade code of every earlier release, so it upgrades in place.
@@ -41,6 +41,7 @@ REQUIRED_FILES = (
     "airborne-brain.cmd",
     "bin\\airborne-brain.cmd",
     "bin\\airborne-windows.exe",
+    "bin\\Airborne.exe",
     "brain\\python\\python.exe",
     "LICENSE.txt",
 )
@@ -200,8 +201,8 @@ def problems(tables: dict[str, Table]) -> list[str]:
     if "Shortcut" not in tables:
         out.append("no Shortcut table: no Start menu entry")
     else:
-        launcher = shipped.get("airborne.cmd")
-        targets = {"[installfolder]airborne.cmd"} | ({f"[#{launcher}]".lower()} if launcher else set())
+        app = shipped.get("bin\\airborne.exe")
+        targets = {"[installfolder]bin\\airborne.exe"} | ({f"[#{app}]".lower()} if app else set())
         entry = [
             s
             for s in tables["Shortcut"]
@@ -210,7 +211,7 @@ def problems(tables: dict[str, Table]) -> list[str]:
             and s.get("Target", "").lower() in targets
         ]
         if not entry:
-            out.append("Shortcut table: no Start menu entry Airborne running airborne.cmd")
+            out.append("Shortcut table: no Start menu entry Airborne opening bin\\Airborne.exe")
 
     if not any(
         re.fullmatch(r"[=+!*-]*PATH", e.get("Name", ""), re.IGNORECASE) and "[INSTALLFOLDER]bin" in e.get("Value", "")

@@ -9,12 +9,16 @@
 //! system's own live indicator, next to the client's disclosure line.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use airborne_client_core::backend::{Capture, Frame};
+use airborne_client_core::backend::{Capture, Frame, Place};
 use airborne_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo};
 use airborne_client_core::protocol::DisplayInfo;
-use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Capture::{
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
@@ -35,12 +39,16 @@ use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows::core::{BOOL, Interface};
 
 use super::jpeg::Jpeg;
+use super::mask::Masker;
 use super::probe;
 use crate::frame::{self, Bgra, Layer};
 use crate::winlist;
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(2);
+/// Two screen refreshes at 60 Hz, and how often to wait for them.
+const SETTLE: Duration = Duration::from_millis(34);
+const SETTLE_ROUNDS: u32 = 4;
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("capture: {what}: {e}")
@@ -126,33 +134,60 @@ impl D3d {
     }
 }
 
+/// One held here, one arriving, one spare.
+const BUFFERS: i32 = 3;
+
 /// One open capture: an item (monitor or window), its frame pool and session,
 /// and the last frame (Windows only sends a frame when something changed).
 struct Stream {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
+    /// Filled as frames arrive. The pool holds a few and Windows drops what
+    /// comes while all of them wait, so frames left there grow old: the
+    /// picture would be older than the windows the masking looks at.
+    newest: Newest,
     last: Option<Bgra>,
 }
+
+type Newest = Arc<Mutex<Option<Direct3D11CaptureFrame>>>;
 
 impl Stream {
     fn open(d3d: &D3d, item: GraphicsCaptureItem) -> Result<Stream, String> {
         let size = item.Size().map_err(err("item size"))?;
-        let pool =
-            Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d.winrt, FORMAT, 2, size).map_err(err("frame pool"))?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d.winrt, FORMAT, BUFFERS, size)
+            .map_err(err("frame pool"))?;
+        let newest = Newest::default();
+        let slot = newest.clone();
+        // On a thread of Windows' own; it ends with the pool.
+        let arrived = TypedEventHandler::new(move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
+            if let Some(f) = pool.as_ref().and_then(|p| p.TryGetNextFrame().ok()) {
+                let old = slot.lock().unwrap_or_else(|e| e.into_inner()).replace(f);
+                if let Some(old) = old {
+                    let _ = old.Close();
+                }
+            }
+            Ok(())
+        });
+        pool.FrameArrived(&arrived).map_err(err("frame event"))?;
         let session = pool.CreateCaptureSession(&item).map_err(err("session"))?;
         session.StartCapture().map_err(err("start"))?;
         Ok(Stream {
             pool,
             session,
             size,
+            newest,
             last: None,
         })
     }
 
-    /// The newest frame: drain what Windows queued, keep the last, read it
-    /// back. Waits for the first frame; later, an unchanged screen reuses the
-    /// previous one.
+    /// The newest frame since the last call, if the screen changed.
+    fn take(&self) -> Option<Direct3D11CaptureFrame> {
+        self.newest.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    /// The screen as it is now: the newest frame, read back. Waits for the
+    /// first one; later, an unchanged screen reuses the previous one.
     fn latest(&mut self, d3d: &D3d) -> Result<&Bgra, String> {
         let deadline = Instant::now()
             + if self.last.is_none() {
@@ -161,8 +196,13 @@ impl Stream {
                 Duration::ZERO
             };
         loop {
-            let mut newest = None;
-            while let Ok(f) = self.pool.TryGetNextFrame() {
+            // What changed just before this call (a window that closed, text
+            // half drawn) is still on its way from the compositor: wait for
+            // it, and go on while more arrives, until the screen settles.
+            let mut newest = self.take();
+            for _ in 0..SETTLE_ROUNDS {
+                std::thread::sleep(SETTLE);
+                let Some(f) = self.take() else { break };
                 if let Some(old) = newest.replace(f) {
                     let _ = old.Close();
                 }
@@ -184,7 +224,7 @@ impl Stream {
                     if content.Width != self.size.Width || content.Height != self.size.Height {
                         // The window or monitor changed size: new buffers for the next frames.
                         self.pool
-                            .Recreate(&d3d.winrt, FORMAT, 2, content)
+                            .Recreate(&d3d.winrt, FORMAT, BUFFERS, content)
                             .map_err(err("recreate"))?;
                         self.size = content;
                     }
@@ -205,6 +245,9 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         let _ = self.session.Close();
+        if let Some(f) = self.take() {
+            let _ = f.Close();
+        }
         let _ = self.pool.Close();
     }
 }
@@ -248,6 +291,8 @@ fn monitors() -> Vec<Monitor> {
 pub struct WinCapture {
     d3d: D3d,
     jpeg: Jpeg,
+    /// Blacks out private areas of every frame before `encode`.
+    mask: Masker,
     monitors: Vec<Monitor>,
     /// Open streams: monitors keyed by -(display id), windows by HWND.
     streams: HashMap<isize, Stream>,
@@ -274,6 +319,7 @@ impl WinCapture {
         Ok(WinCapture {
             d3d: D3d::new()?,
             jpeg: Jpeg::new()?,
+            mask: Masker::new()?,
             monitors,
             streams: HashMap::new(),
             target,
@@ -351,6 +397,11 @@ fn intersect(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
 }
 
 impl Capture for WinCapture {
+    fn retarget(&mut self, target: TargetBinding) {
+        self.target = Some(target);
+        self.streams.clear();
+    }
+
     fn refresh(&mut self) {
         self.refresh_layout();
     }
@@ -389,13 +440,16 @@ impl Capture for WinCapture {
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
+            let before = self.mask.look(None);
             let (img, rect) = self.monitor_stream(display)?;
-            let img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            let mut img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            self.mask.apply(&mut img, plan.region, None, &before)?;
             return self.encode(img, None);
         };
         // Private mode: only the bound instance's own windows, each from its
         // own capture item. Anything missing fails closed.
         let target = self.target.ok_or("capture: Private mode without a bound target")?;
+        let before = self.mask.look(Some(target));
         let windows = probe::windows();
         let order = winlist::paint_order(&windows, target);
         let mut wanted: Vec<(isize, [f64; 4], [f64; 4])> = Vec::new();
@@ -418,8 +472,17 @@ impl Capture for WinCapture {
         let live: Vec<isize> = wanted.iter().map(|(h, _, _)| *h).collect();
         self.streams.retain(|k, _| *k < 0 || live.contains(k));
         let mut images: Vec<(Bgra, [f64; 4], [f64; 4])> = Vec::new();
+        let mut failed = None;
         for (hwnd, rect, part) in wanted {
-            let img = self.window_image(hwnd)?.clone();
+            // A window Windows cannot capture (some popups) is left out; the
+            // app's others still show.
+            let img = match self.window_image(hwnd) {
+                Ok(i) => i.clone(),
+                Err(e) => {
+                    failed.get_or_insert(e);
+                    continue;
+                }
+            };
             // Checked again after the read: a Store frame can be handed to
             // another app between the check above and the capture. Its pixels
             // are dropped, never composited.
@@ -431,7 +494,7 @@ impl Capture for WinCapture {
             images.push((img, rect, part));
         }
         if images.is_empty() {
-            return Err("capture: no window of the target app on screen".into());
+            return Err(failed.unwrap_or_else(|| "capture: no window of the target app on screen".into()));
         }
         let layers: Vec<Layer> = images
             .iter()
@@ -441,7 +504,12 @@ impl Capture for WinCapture {
                 keep: *part,
             })
             .collect();
-        let img = frame::composite(plan.region, &layers);
+        let mut img = frame::composite(plan.region, &layers);
+        self.mask.apply(&mut img, plan.region, Some(target), &before)?;
         self.encode(img, Some(target))
+    }
+
+    fn protected(&self, place: Place) -> bool {
+        self.mask.protected(place)
     }
 }

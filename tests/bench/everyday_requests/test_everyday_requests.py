@@ -113,13 +113,18 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
             async def loop() -> None:
                 """Act as the Mac until the task ends: answer every command, then show the screen."""
                 nonlocal state
+                ended = 0.0
                 while s.job is None:
                     await asyncio.sleep(0.01)
                 while True:
                     try:
                         raw = await asyncio.wait_for(ws.recv(), 0.05)
                     except TimeoutError:
-                        if s.job.done():
+                        if not s.job.done():
+                            continue
+                        # On a slow machine the last update can still be on its way.
+                        ended = ended or time.monotonic()
+                        if state != "active" or time.monotonic() - ended > 2:
                             return
                         continue
                     if isinstance(raw, bytes):

@@ -69,6 +69,8 @@ pub struct UserEvent {
     /// The tag the OS reports for the event (`EVENT_TAG` for agent input).
     pub tag: i64,
     pub t: f64,
+    /// Where the pointer went, when the OS says.
+    pub at: Option<[f64; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,16 +82,39 @@ pub enum Decision {
     KillAll,
 }
 
+/// How much pointer motion counts as "you took control", as on the Mac.
+/// Head pointers, joysticks and eye trackers drift by themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tolerance {
+    Sensitive,
+    #[default]
+    Standard,
+    Assistive,
+}
+
+impl Tolerance {
+    /// (moves, within seconds, distance)
+    fn rule(self) -> (usize, f64, f64) {
+        match self {
+            Tolerance::Sensitive => (2, 0.25, 0.0),
+            Tolerance::Standard => (3, 0.25, 0.0),
+            Tolerance::Assistive => (3, 0.5, 48.0),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct InputArbiter {
     pub kill: KillSwitch,
-    moves: Vec<f64>,
+    pub tolerance: Tolerance,
+    moves: Vec<(f64, Option<[f64; 2]>)>,
 }
 
 impl InputArbiter {
     pub fn new() -> Self {
         InputArbiter {
             kill: KillSwitch::new(),
+            tolerance: Tolerance::default(),
             moves: Vec::new(),
         }
     }
@@ -113,9 +138,14 @@ impl InputArbiter {
         match e.kind {
             UserEventKind::KeyDown { .. } | UserEventKind::MouseDown | UserEventKind::Scroll => Decision::Interrupt,
             UserEventKind::MouseMove => {
-                self.moves.retain(|t| e.t - t <= 0.25);
-                self.moves.push(e.t);
-                if self.moves.len() >= 3 {
+                let (count, within, travel) = self.tolerance.rule();
+                self.moves.retain(|(t, _)| e.t - t <= within);
+                self.moves.push((e.t, e.at));
+                let far = match (self.moves[0].1, e.at) {
+                    (Some(a), Some(b)) => (b[0] - a[0]).hypot(b[1] - a[1]) >= travel,
+                    _ => true, // no places: every move counts
+                };
+                if self.moves.len() >= count && far {
                     Decision::Interrupt
                 } else {
                     Decision::Ignore
@@ -134,6 +164,9 @@ pub enum ConfirmPolicy {
     Approve,
     /// Ask in the terminal. Anything other than yes denies.
     Ask,
+    /// The app shows it and answers later with `Client::answer`. The brain
+    /// takes no answer within its countdown as a no.
+    Window,
 }
 
 /// May a command with `cmd_mode` run in a session in `session_mode`?
@@ -169,6 +202,7 @@ mod tests {
             kind: UserEventKind::KeyDown { escape },
             tag: 0,
             t,
+            at: None,
         }
     }
 
@@ -188,6 +222,7 @@ mod tests {
             kind: UserEventKind::MouseDown,
             tag: EVENT_TAG,
             t: 0.0,
+            at: None,
         };
         assert_eq!(a.observe(ours, true), Decision::Ignore);
         assert_eq!(
@@ -195,7 +230,8 @@ mod tests {
                 UserEvent {
                     kind: UserEventKind::MouseDown,
                     tag: 0,
-                    t: 0.1
+                    t: 0.1,
+                    at: None
                 },
                 true
             ),
@@ -206,6 +242,7 @@ mod tests {
             kind: UserEventKind::MouseMove,
             tag: 0,
             t,
+            at: None,
         };
         assert_eq!(a.observe(mv(1.0), true), Decision::Ignore);
         assert_eq!(a.observe(mv(1.1), true), Decision::Ignore);
@@ -228,5 +265,32 @@ mod tests {
         );
         assert!(check_mode(Mode::Guide, Some(Mode::Guide), true, true).is_err());
         assert_eq!(ConfirmPolicy::default(), ConfirmPolicy::Deny);
+    }
+
+    #[test]
+    fn an_assistive_pointer_may_drift_but_a_deliberate_move_still_stops() {
+        let run = |tolerance, step: f64| {
+            let mut a = InputArbiter {
+                tolerance,
+                ..InputArbiter::new()
+            };
+            (0..6)
+                .map(|i| {
+                    a.observe(
+                        UserEvent {
+                            kind: UserEventKind::MouseMove,
+                            tag: 0,
+                            t: 1.0 + f64::from(i) * 0.05,
+                            at: Some([100.0 + f64::from(i) * step, 100.0]),
+                        },
+                        true,
+                    )
+                })
+                .position(|d| d == Decision::Interrupt)
+        };
+        assert_eq!(run(Tolerance::Sensitive, 1.0), Some(1));
+        assert_eq!(run(Tolerance::Standard, 1.0), Some(2));
+        assert_eq!(run(Tolerance::Assistive, 1.0), None);
+        assert_eq!(run(Tolerance::Assistive, 20.0), Some(3));
     }
 }

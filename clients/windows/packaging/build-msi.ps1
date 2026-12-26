@@ -61,12 +61,19 @@ try {
   $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$Root=airborne --remap-path-prefix=$CargoHome=cargo"
   cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p airborne-windows --bin airborne-windows
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p airborne-app --bin Airborne
+  if ($LASTEXITCODE -ne 0) { throw "cargo build of the app failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
 }
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\airborne-windows.exe") -Destination (Join-Path $Stage "bin")
 & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\airborne-windows.exe")
 if ($LASTEXITCODE -ne 0) { throw "the client needs a Visual C++ runtime DLL (see above)" }
+# The app the Start menu opens.
+$App = Join-Path $Stage "bin\Airborne.exe"
+Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\Airborne.exe") -Destination $App
+& $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports $App
+if ($LASTEXITCODE -ne 0) { throw "the app needs a Visual C++ runtime DLL (see above)" }
 
 Write-Host "2/4 python.org embeddable Python $PythonVersion, checked and signed"
 $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
@@ -283,6 +290,11 @@ $Unsigned = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Where-Object $P
 Write-Host "not signed ($($Unsigned.Count)):"
 $Unsigned | ForEach-Object { Write-Host "  $($_.FullName.Substring($Stage.Length + 1))" }
 
+# The Start menu icon, drawn by the app itself.
+$Icon = Join-Path $Out "airborne.ico"
+Start-Process -FilePath $App -ArgumentList "--write-icon", "`"$Icon`"" -Wait
+if (-not (Test-Path -LiteralPath $Icon)) { throw "the app did not write its icon" }
+
 Write-Host "4/4 MSI (WiX $WixVersion)"
 # Keep each pin in its own directory so changing -WixVersion or building
 # another release cannot silently reuse the previous wix.exe.
@@ -302,7 +314,7 @@ try {
   & $Wix extension add $UiExt
   if ($LASTEXITCODE -ne 0) { throw "cannot add $UiExt" }
   & $Wix build (Join-Path $Here "Airborne.wxs") -arch x64 -ext $UiExt `
-    -d "Version=$Version" -d "StageDir=$Stage" -d "LicenseRtf=$LicenseRtf" -o $Msi
+    -d "Version=$Version" -d "StageDir=$Stage" -d "LicenseRtf=$LicenseRtf" -d "IconFile=$Icon" -o $Msi
   if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
 } finally {
   Pop-Location

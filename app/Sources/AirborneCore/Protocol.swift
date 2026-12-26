@@ -25,11 +25,15 @@ public enum EventType {
     public static let answerInsert = "answer.insert"
     /// The user cleared, dismissed or paused drawings, or one moved (docs/draw.md).
     public static let drawEvent = "draw.event"
+    /// The answer to `agent.request` (clients with the `agents` capability).
+    public static let agentReply = "agent.reply"
     // brain -> client
     public static let liveState = "live.state"
     public static let liveTranscript = "live.transcript"
     public static let liveActivity = "live.activity"
     public static let axQuery = "ax.query"
+    /// Another agent asks for a task (clients with the `agents` capability).
+    public static let agentRequest = "agent.request"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
     public static let commands = "computer.commands"

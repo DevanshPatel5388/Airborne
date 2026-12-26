@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use airborne_client_core::backend::Input;
+use airborne_client_core::backend::{Input, Opened};
 use airborne_client_core::plan::{Held, PlannedEvent};
 use airborne_client_core::privacy::TargetBinding;
 use airborne_client_core::protocol::Mode;
@@ -19,11 +19,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
+    CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx, EnumChildWindows, GUITHREADINFO,
+    GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId, IsWindowVisible,
     PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
 };
 
-use super::{monitor, probe};
+use windows::core::BOOL;
+
+use super::{monitor, open, probe};
 use crate::background::{self, Msg};
 use crate::keys::{self, EXTRA_INFO, Record};
 use crate::winlist;
@@ -35,6 +38,8 @@ pub struct WinInput {
     held: Held,
     /// The layout the keys in `held` went down with (public #1561).
     held_layout: keys::HeldLayout<HKL>,
+    /// The app `open` started, until its window shows.
+    opening: Option<open::Pending>,
 }
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -46,11 +51,32 @@ fn owned_by(h: HWND, target: TargetBinding) -> bool {
     !h.0.is_null() && probe::pid_of(h) == target.pid && probe::start_time(target.pid) == Some(target.start_time)
 }
 
+/// The one editor of a window that never had the focus (Notepad opened
+/// behind another app). Null when there is none, or more than one.
+fn editor(top: HWND) -> HWND {
+    unsafe extern "system" fn each(h: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: `found` is the vector below, alive during the call.
+        let found = unsafe { &mut *(found.0 as *mut Vec<isize>) };
+        let class = probe::class_name(h).to_ascii_lowercase();
+        // SAFETY: plain queries on a window handle.
+        if (class == "edit" || class.starts_with("richedit")) && unsafe { IsWindowVisible(h) }.as_bool() {
+            found.push(h.0 as isize);
+        }
+        true.into()
+    }
+    let mut found: Vec<isize> = Vec::new();
+    // SAFETY: the callback only runs during this call.
+    unsafe {
+        let _ = EnumChildWindows(Some(top), Some(each), LPARAM(&mut found as *mut _ as isize));
+    }
+    probe::hwnd(if let [one] = found[..] { one } else { 0 })
+}
+
 /// The target's control that takes keys: the thread's focus window; when
 /// that is null (the app is in the background, so Windows reports no
 /// focus), the caret's window, then the thread's active window, then the
 /// topmost window. Each candidate must belong to the target.
-fn focus_window(target: TargetBinding) -> Result<HWND, String> {
+pub(super) fn focus_window(target: TargetBinding) -> Result<HWND, String> {
     let windows = probe::windows();
     let top = winlist::paint_order(&windows, target)
         .last()
@@ -65,16 +91,57 @@ fn focus_window(target: TargetBinding) -> Result<HWND, String> {
             cbSize: size_of::<GUITHREADINFO>() as u32,
             ..Default::default()
         };
-        let candidates = if GetGUIThreadInfo(thread, &mut gui).is_ok() {
-            [gui.hwndFocus, gui.hwndCaret, gui.hwndActive].map(|h| h.0 as isize)
+        let known = GetGUIThreadInfo(thread, &mut gui).is_ok();
+        let gui = if known { gui } else { GUITHREADINFO::default() };
+        // A window that names itself as the focus has given it to no control.
+        let focus = if gui.hwndFocus == top {
+            HWND::default()
         } else {
-            [0; 3]
+            gui.hwndFocus
         };
+        let candidates = [focus, gui.hwndCaret, editor(top), gui.hwndFocus, gui.hwndActive].map(|h| h.0 as isize);
         let h = probe::hwnd(winlist::first_window(&candidates, top.0 as isize));
         if !owned_by(h, target) {
             return Err("off_target_window".into());
         }
         Ok(h)
+    }
+}
+
+/// The target's control at a screen point. Another app may cover it: the
+/// agent's picture shows the target alone, so the click means the target.
+fn window_at(screen: POINT, target: TargetBinding) -> Result<HWND, String> {
+    // SAFETY: plain queries on windows; every result is checked before use.
+    let h = unsafe { WindowFromPoint(screen) };
+    if owned_by(h, target) {
+        return Ok(h);
+    }
+    let windows = probe::windows();
+    let (top, _) = winlist::paint_order(&windows, target)
+        .into_iter()
+        .rev()
+        .find(|(_, [x, y, w, h])| {
+            let (px, py) = (screen.x as f64, screen.y as f64);
+            px >= *x && py >= *y && px < x + w && py < y + h
+        })
+        .ok_or("off_target_window")?;
+    let mut h = probe::hwnd(probe::owner_of(probe::hwnd(top)).1);
+    for _ in 0..32 {
+        let mut p = screen;
+        // SAFETY: as above, with a valid out pointer.
+        let child = unsafe {
+            let _ = ScreenToClient(h, &mut p);
+            ChildWindowFromPointEx(h, p, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT)
+        };
+        if child.0.is_null() || child == h {
+            break;
+        }
+        h = child;
+    }
+    if owned_by(h, target) {
+        Ok(h)
+    } else {
+        Err("off_target_window".into())
     }
 }
 
@@ -93,11 +160,7 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
                     x: x.floor() as i32,
                     y: y.floor() as i32,
                 };
-                // SAFETY: plain queries; the result is checked before use.
-                let h = unsafe { WindowFromPoint(screen) };
-                if !owned_by(h, target) {
-                    return Err("off_target_window".into());
-                }
+                let h = window_at(screen, target)?;
                 let mut client = screen;
                 // SAFETY: valid window and out pointer.
                 unsafe {
@@ -110,11 +173,7 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
                     x: x.floor() as i32,
                     y: y.floor() as i32,
                 };
-                // SAFETY: as above.
-                let h = unsafe { WindowFromPoint(screen) };
-                if !owned_by(h, target) {
-                    return Err("off_target_window".into());
-                }
+                let h = window_at(screen, target)?;
                 post(
                     h,
                     msg,
@@ -291,6 +350,32 @@ impl Input for WinInput {
             Mode::Drive => self.drive(events, target),
             Mode::DryRun | Mode::Guide => Err("bad_command: nothing is posted in this mode".into()),
         }
+    }
+
+    fn can_open(&self) -> bool {
+        true
+    }
+
+    fn open(&mut self, name: &str, mode: Mode) -> Result<Option<Opened>, String> {
+        self.opening = None;
+        match open::open(name, mode)? {
+            Ok(done) => Ok(Some(done)),
+            Err(pending) => {
+                self.opening = Some(pending);
+                Ok(None)
+            }
+        }
+    }
+
+    fn opened(&mut self) -> Option<Result<Opened, String>> {
+        let Some(p) = &mut self.opening else {
+            return Some(Err("open_failed: nothing was started".into()));
+        };
+        let done = open::poll(p);
+        if done.is_some() {
+            self.opening = None;
+        }
+        done
     }
 
     fn held(&self) -> Vec<String> {

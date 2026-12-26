@@ -49,7 +49,10 @@ def make_backend(spec: str | None, config, **kw) -> LiveBackend:
     if mod is None:
         raise ValueError(f"unknown live provider {vendor!r}; known: {', '.join(sorted(LIVE_VENDORS))}")
     module = importlib.import_module(f"{__name__}.{mod}")
-    return module.create(model, config, **kw)
+    from ..shield import calls, free
+
+    free.check("live provider", spec or DEFAULT_LIVE, config)
+    return calls.shield_live(module.create(model, config, **kw))
 
 
 # When the chosen Live model cannot connect (quota, model not served), the

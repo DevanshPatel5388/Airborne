@@ -108,7 +108,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 # tested_models.json: the providers catalog. update_keys.json: public keys that
 # sign the update manifest (design: src/airborne/update.py).
-airborne = ["tested_models.json", "update_keys.json", "model_picks.json"]
+# shield/rules.json: what counts as private; the brain does not start without it.
+airborne = ["tested_models.json", "update_keys.json", "model_picks.json", "shield/rules.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

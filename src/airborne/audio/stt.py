@@ -417,6 +417,9 @@ def voice_stays_local(config: Config) -> bool:
 
 
 def make_stt(spec: str, config: Config) -> STT:
+    from ..shield import free
+
+    free.check("speech", spec, config)
     vendor, model = split_spec(spec)
     language = getattr(config, "stt_language", "")
     if vendor == "fake":

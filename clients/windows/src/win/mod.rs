@@ -5,7 +5,9 @@ pub mod ax;
 pub mod capture;
 pub mod input;
 pub mod jpeg;
+pub mod mask;
 pub mod monitor;
+pub mod open;
 pub mod probe;
 
 use airborne_client_core::backend::Backends;

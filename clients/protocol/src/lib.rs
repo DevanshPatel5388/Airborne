@@ -39,6 +39,7 @@ pub mod ev {
     /// TODO(draw): drawing feedback (docs/draw.md); sent only by clients with
     /// the `draw` capability, which this client does not have yet.
     pub const DRAW_EVENT: &str = "draw.event";
+    pub const AGENT_REPLY: &str = "agent.reply";
     // brain -> client
     pub const SESSION_CREATED: &str = "session.created";
     pub const LABEL_UPDATED: &str = "computer.label.updated";
@@ -55,9 +56,10 @@ pub mod ev {
     pub const LIVE_TRANSCRIPT: &str = "live.transcript";
     pub const LIVE_ACTIVITY: &str = "live.activity";
     pub const AX_QUERY: &str = "ax.query";
+    pub const AGENT_REQUEST: &str = "agent.request";
 }
 
-pub const CLIENT_TO_BRAIN: [&str; 19] = [
+pub const CLIENT_TO_BRAIN: [&str; 20] = [
     ev::SESSION_CREATE,
     ev::INPUT_TEXT_APPEND,
     ev::INPUT_AUDIO_END,
@@ -77,8 +79,9 @@ pub const CLIENT_TO_BRAIN: [&str; 19] = [
     ev::ROUTINES_SET,
     ev::ANSWER_INSERT,
     ev::DRAW_EVENT,
+    ev::AGENT_REPLY,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 15] = [
+pub const BRAIN_TO_CLIENT: [&str; 16] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
@@ -94,9 +97,18 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
     ev::LIVE_TRANSCRIPT,
     ev::LIVE_ACTIVITY,
     ev::AX_QUERY,
+    ev::AGENT_REQUEST,
 ];
 
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.
+/// `open "name"` starts apps here.
+pub const CAN_OPEN: &str = "open";
+/// `open` in Background moves the session to that app (`observed.target_app`).
+pub const FOLLOW: &str = "follow";
+/// Other agents may ask this client for tasks (`agent.request`), or the user
+/// has not allowed it.
+pub const AGENTS: &str = "agents";
+pub const AGENTS_OFF: &str = "agents.off";
 pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -272,6 +284,9 @@ pub struct ClientState {
     pub pointer: Point,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
+    /// The text field with keyboard focus, for the safety gate only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ax_focus: Option<brain::AxFocus>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]

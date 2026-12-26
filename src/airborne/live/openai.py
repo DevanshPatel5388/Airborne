@@ -22,6 +22,7 @@ from websockets.exceptions import ConnectionClosed
 
 from ..config import ws_proxy
 from ..providers.base import ProviderError
+from ..shield import net
 from ..types import Frame, ToolSpec
 from .base import LiveEvent, Usage
 
@@ -113,6 +114,7 @@ class OpenAIRealtimeBackend:
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         url = self.url()
+        net.check(url)
         self._cm = connect(
             url,
             ssl=ssl.create_default_context(cafile=certifi.where()),

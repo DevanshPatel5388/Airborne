@@ -346,6 +346,8 @@ cd app && ./scripts/test.sh                # use this rather than plain `swift t
 
 ## Use it from other agents (MCP)
 
+**The Windows app:** turn on Settings > Agents and paste the entry it shows into your client. What each tool does there, what the user keeps, and where to change it: [docs/MCP.md](docs/MCP.md). The rest of this section is for the command line and the macOS app.
+
 `airborne mcp` serves MCP over stdio. For HTTP, set `AIRBORNE_MCP_TOKEN` to a random secret generated with `openssl rand -hex 32`, start `airborne mcp --http 127.0.0.1:8766`, and send `Authorization: Bearer <token>` on every request to `http://127.0.0.1:8766/mcp`. Put your provider keys in the environment the server starts in. If a client cannot find `airborne`, use the full path from `command -v airborne`.
 
 Claude Code:
@@ -484,7 +486,7 @@ circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the
 | press cmd+t, press return | `press ...` |
 | click, double click, right click | at the pointer when you release the talk shortcut (⌃Space by default) |
 | type hello, type "see you at 5, ok" | `type "..."` (quote text that reads like a task) |
-| open Safari, open the Downloads folder | `open "..."`: Background opens without taking focus, Drive brings it forward, Dry-run only checks the name |
+| open Safari, open the Downloads folder | `open "..."` (Mac and Windows app): Background opens without taking focus, Drive brings it forward, Dry-run only checks the name |
 | open example.com, open github.com/trending | The Mac app adds `https://` to a bare domain with a real top-level domain and opens it in the default browser. One spoken full stop is dropped ("Open Amazon.com."); an app name such as "Open Notes." still opens the app. Private mode requires the shared browser. |
 | open mailto:hello@example.com?subject=Hello%20there | Start a draft in the default mail app. Only `subject` and `body` are supported. Private mode refuses mail drafts. |
 | again, a little more | repeats the last scroll (or half of it) within 15 seconds |
@@ -555,7 +557,9 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 
 **The app says it cannot find its brain.** Run `make app` in the Airborne folder (it records where the brain lives), then click Retry. `make doctor` explains anything else that is missing.
 
-**Windows from this checkout.** On Windows 11, install Python 3.12 and Rust, then run `powershell -ExecutionPolicy Bypass -File .\scripts\windows-start.ps1`. The first start builds `airborne-windows`. Dry-run plans only. Background needs the app executable, for example `notepad`. Drive asks you to type YES, then moves the real mouse and keyboard. Confirmations ask in the terminal. Esc twice stops a task. The demo planner needs no key.
+**The Windows app.** `Airborne-0.3.0-x64.msi` installs the Mac app's panel, settings, setup, history and companion (Keshav) for Windows 11, with its brain inside: no Python, Rust or terminal needed. Start it from the Start menu; it lives in the tray by the clock. Ctrl+Shift+Space opens it, Ctrl+Alt+P pauses it, Esc twice stops everything. The windows are pages of its own in WebView2 with all network access off; keys are kept in Windows Credential Manager. Not in the Windows app yet: Live mode, notes for one app, and updates. The installer is not signed. It is built and tried on a Windows desktop by the `windows-app` workflow, which keeps it as a download of the run.
+
+**Windows from this checkout (terminal).** On Windows 11, install Python 3.12 and Rust, then run `powershell -ExecutionPolicy Bypass -File .\scripts\windows-start.ps1`. The first start builds `airborne-windows`. Dry-run plans only. Background needs the app executable, for example `notepad`. Drive asks you to type YES, then moves the real mouse and keyboard. Confirmations ask in the terminal. Esc twice stops a task. The demo planner needs no key; set `GEMINI_API_KEY` before starting for a real one. Only free models are used unless your config file says `free_only = false`; Airborne cannot see whether your Google project has billing turned on. Private data is blacked out before a picture is sent ([SECURITY.md](SECURITY.md)).
 
 **Windows or Linux?** Yes, in preview. Next to the Mac app, v0.3.0 ships a Windows installer (an MSI, not signed yet) and a Linux AppImage (X11 and Wayland), on the [releases page](https://github.com/DevanshPatel5388/Airborne/releases/latest). On both, nothing is captured or sent before you agree to the services named. Both still need more testing on real machines, so expect rough edges and please report what you find.
 

@@ -57,6 +57,8 @@ from ..safety.gate import (
 from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
+from ..shield.calls import task_problem, types_placeholder
+from ..shield.text import hide
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
@@ -108,6 +110,11 @@ BACKGROUND_OPENED = (
     "{line} ran. In Background mode the app opens but stays behind the window in front, so the screenshot "
     "may still show another app in front: that is expected. Keys and typing now go to it. Do not open it "
     "again to bring it forward; carry on with the task, or write done if opening it was the task."
+)
+# The same for a client that moves to the opened app (BrainConfig.follow).
+FOLLOW_OPENED = (
+    "{line} ran. The screenshot now shows that app and nothing else, and keys go to it. Carry on with the task "
+    "there, or write done if opening it was the task."
 )
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
@@ -210,6 +217,10 @@ class BrainConfig:
     draw_visible: bool = False
     # The Airborne app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
+    # A client off macOS that can `open "Name"` too (capability `open`), and
+    # whether opening moves what it shows to that app (capability `follow`).
+    can_open: bool = False
+    follow: bool = False
     # Background mode: input goes to one app's pid, so global shortcuts
     # (Spotlight, Start, the app switcher) never reach the system. They are
     # refused here with feedback, and the rest of that turn is skipped: its
@@ -343,11 +354,11 @@ class Printer:
         self.out = out or sys.stdout
 
     def __call__(self, msg: str) -> None:
-        self.out.write(f"[{self.clock.now():7.3f}] {msg}\n")
+        self.out.write(f"[{self.clock.now():7.3f}] {hide(msg)}\n")
         self.out.flush()
 
     def raw(self, msg: str) -> None:
-        self.out.write(msg + "\n")
+        self.out.write(hide(msg) + "\n")
         self.out.flush()
 
 
@@ -654,6 +665,8 @@ class Brain:
         `hold shift` before the refused line is not left down."""
         if self._refused_turn and not self.cfg.guide and self._lets_go(cmd):
             return False
+        if types_placeholder(cmd.raw):
+            return True
         if (
             self.cfg.background
             and not self._releasing
@@ -703,6 +716,15 @@ class Brain:
                 self.confirmed.append(f"{cmd.as_written} (skipped: an earlier line was refused)")
             else:
                 self._refused_turn = True
+                if types_placeholder(cmd.raw):
+                    self.confirmed.append(f"{cmd.verb} (refused: the text is hidden)")
+                    self.feedback.append(
+                        "That line held a [hidden: ...] mark. It stands for private data you cannot see or type: ask "
+                        "the user to fill in that part. The rest of that turn was skipped."
+                    )
+                    self.print(f"  REFUSED {cmd.verb}: hidden private data")
+                    self._finish_timing(timing)
+                    return
                 if (why := self._type_too_long(cmd)) is not None:
                     n = len(cmd.args.get("text", ""))
                     self.confirmed.append(f"type ({n} characters) (refused: too long for one type line)")
@@ -729,7 +751,7 @@ class Brain:
                     self._finish_timing(timing)
                     return
                 self.confirmed.append(f"{cmd.as_written} (refused: background mode)")
-                can_open = self.cfg.app_client and resolve_platform(self.cfg.platform) == "macos"
+                can_open = self.cfg.app_client and (self.cfg.can_open or resolve_platform(self.cfg.platform) == "macos")
                 how = (
                     'To launch or switch to an app write open "App Name".'
                     if can_open
@@ -1507,7 +1529,9 @@ class Brain:
                 self._opened = None
             else:
                 self._opened = res.opened_app or cmd.args["text"]
-            if self.cfg.background and res.opened_kind == "app":
+            if self.cfg.follow and not self.cfg.dry_run:
+                self.feedback.append(FOLLOW_OPENED.format(line=cmd.as_written))
+            elif self.cfg.background and res.opened_kind == "app":
                 # Background never brings an app forward, so the next
                 # screenshot still shows the old app in front. Without this a
                 # model opened the app again and again ("switch to safari"
@@ -1795,6 +1819,7 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            can_open=self.cfg.can_open,
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
@@ -2348,6 +2373,9 @@ class Brain:
         return acting() if not self.cfg.dry_run and not self.cfg.guide else nullcontext()
 
     async def _run(self, task: str) -> RunResult:
+        if problem := task_problem(task):
+            self.print(f"stopped: {problem}")
+            return RunResult("error", error=problem)
         self.task = task
         start = self.clock.now()
         if self.tasks.active() is None:

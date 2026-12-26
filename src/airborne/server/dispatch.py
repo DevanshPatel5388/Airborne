@@ -354,12 +354,19 @@ class WireSink(Executor):
         )
         result = ExecResult(cmd, posted_t=s.clock.now(), posted_client_t=client_t)
         observed = reply.get("observed")
+        followed = False
         if cmd.verb == "open" and isinstance(observed, dict) and observed.get("open") in OPEN_KINDS:
             result.opened_kind = observed["open"]
+        if cmd.verb == "open" and isinstance(observed, dict) and s.follows:
+            # Before any frame of the app it opened: the client sends in order.
+            s.retarget(observed.get("target_app"))
+            followed = True
         if cmd.verb == "open" and s.mode == "drive" and isinstance(observed, dict):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:
                 result.opened_app = display
+        if cmd.verb in MUTATING:
+            s.focus_lag = FOLLOWED_REPORT_LAG_S if followed else FOCUS_REPORT_LAG_S
         return result
 
 
@@ -377,6 +384,8 @@ RECOVERY_HINTS = {
     "in an app that is already open.",
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say what you need them to share.",
+    "no_frame_mapping": "the app you see changed since that screenshot, so nothing was clicked. Use the positions "
+    "in the screenshot you have now.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
@@ -384,6 +393,10 @@ RECOVERY_HINTS = {
     "and ask the user to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
+# After an `open` the client followed: it answered only once the new window had
+# settled, so a report that names that command (`after_cmd`) is late enough
+# whenever it arrives. Its arrival time says nothing more.
+FOLLOWED_REPORT_LAG_S = float("-inf")
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 
@@ -481,7 +494,7 @@ class SessionBrain(Brain):
         Also, a report counts only once it arrived FOCUS_REPORT_LAG_S after
         that line ran."""
         s = self.executor.s
-        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
+        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + s.focus_lag:
             return None
         f = s.state.get("ax_focus")
         if not isinstance(f, dict):
@@ -569,7 +582,8 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                self.killswitch.trigger("command failed or denied")
+                why = f" ({error[:120]})" if isinstance(error, str) and error.isprintable() else ""
+                self.killswitch.trigger("command failed or denied" + why)
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:

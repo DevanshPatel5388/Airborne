@@ -38,7 +38,9 @@ class Telemetry:
     def event(self, type_: str, **fields: Any) -> None:
         if not self._fh:
             return
-        rec = {"t": round(self.clock.now(), 4), "type": type_, **fields}
+        from .shield.text import hide_all
+
+        rec = {"t": round(self.clock.now(), 4), "type": type_, **hide_all(fields)}
         self._fh.write(json.dumps(rec, default=str) + "\n")
         self._fh.flush()
 

@@ -22,6 +22,8 @@ pub trait Capture {
     /// coordinates (X11) or cannot change (portal snapshots). The session
     /// calls this at the top of every capture cycle.
     fn refresh(&mut self) {}
+    /// Private mode moves to another app (`open` in Background).
+    fn retarget(&mut self, _target: TargetBinding) {}
     fn displays(&self) -> Vec<DisplayInfo>;
     /// `[x, y, w, h]` of a display in global points.
     fn display_bounds(&self, display: u32) -> Option<[f64; 4]>;
@@ -31,7 +33,27 @@ pub trait Capture {
     /// Windows: Windows.Graphics.Capture (per window in Private mode).
     /// Linux: X11 per-window capture, or the ScreenCast portal on Wayland.
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String>;
+    /// Whether that place belongs to a bank, payment, tax, wallet or password
+    /// manager window (`hide::protected`), as of the last frame.
+    fn protected(&self, _place: Place) -> bool {
+        false
+    }
 }
+
+/// Where input would go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    /// The window in front: keys and typing.
+    Front,
+    /// The topmost window at a global point: the pointer.
+    Point([f64; 2]),
+    /// Any window of this app instance (Private mode).
+    App(TargetBinding),
+}
+
+/// A `grab` error that starts with this means private areas could not be
+/// found: no frame is sent and the next capture tries again.
+pub const NOT_MASKED: &str = "frame held: ";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AxAction {
@@ -40,7 +62,51 @@ pub enum AxAction {
     Insert(String),
 }
 
+/// What an `open` opened (`observed.open`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenKind {
+    App,
+    Folder,
+    Url,
+}
+
+impl OpenKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OpenKind::App => "app",
+            OpenKind::Folder => "folder",
+            OpenKind::Url => "url",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opened {
+    pub kind: OpenKind,
+    /// The app's name, for the user and the brain.
+    pub name: String,
+    /// The app whose window shows it. None in dry-run.
+    pub app: Option<TargetBinding>,
+}
+
+/// What the gate needs to know before a key goes out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppState {
+    /// The front app instance.
+    pub front: Option<TargetBinding>,
+    /// Its name; None for a bank or password app.
+    pub front_name: Option<String>,
+    pub pointer: [f64; 2],
+    /// Name of the text field typing goes to. None: something else has
+    /// focus, a password field does, or it cannot be read (the gate asks).
+    pub field: Option<String>,
+}
+
 pub trait Accessibility {
+    /// None: this client does not report it.
+    fn state(&mut self, _target: Option<TargetBinding>) -> Option<AppState> {
+        None
+    }
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size. Reads only that process.
     /// Windows: UI Automation. Linux: AT-SPI.
@@ -61,6 +127,19 @@ pub trait Input {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String>;
+    /// Can `open "name"` start apps here?
+    fn can_open(&self) -> bool {
+        false
+    }
+    /// Open or bring forward an app, a folder or a web link. Dry-run only
+    /// finds it. None: started, its window has not shown; ask `opened`.
+    fn open(&mut self, _name: &str, _mode: Mode) -> Result<Option<Opened>, String> {
+        Err("bad_command: this client cannot open apps or folders yet".into())
+    }
+    /// The window `open` is waiting for, once it shows; Err when it never does.
+    fn opened(&mut self) -> Option<Result<Opened, String>> {
+        None
+    }
     /// Keys and buttons the agent holds down now (`plan::Held::names`). A
     /// backend that posts system input tracks them, leaves them out of its
     /// "user holds a modifier" check, and lets go of them in `release_all`.

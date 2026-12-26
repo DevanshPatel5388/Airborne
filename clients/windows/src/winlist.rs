@@ -145,7 +145,9 @@ impl RawWindow {
 /// (they can never match a binding). Order kept: topmost first.
 pub fn window_infos(raws: &[RawWindow], start_time: &dyn Fn(u32) -> Option<u64>) -> Vec<(isize, WindowInfo)> {
     raws.iter()
-        .filter(|w| w.visible)
+        // File Explorer's process owns the desktop and the taskbars too:
+        // they are never part of an app, and cannot be captured.
+        .filter(|w| w.visible && !is_shell_window(&w.class))
         .filter_map(|w| {
             let (pid, _) = owner(w);
             let start_time = start_time(pid)?;
@@ -361,6 +363,16 @@ mod tests {
     #[test]
     fn filetime_joins_the_halves() {
         assert_eq!(filetime(0x0000_0001, 0x01DB_0000), 0x01DB_0000_0000_0001);
+    }
+
+    #[test]
+    fn the_desktop_and_taskbar_are_not_file_explorers_windows() {
+        let mut desktop = raw(1, 10, [0, 0, 1000, 800]);
+        desktop.class = "Progman".into();
+        let mut folder = raw(2, 10, [100, 50, 500, 350]);
+        folder.class = "CabinetWClass".into();
+        let list = window_infos(&[desktop, folder], &|_| Some(1));
+        assert_eq!(list.iter().map(|(h, _)| *h).collect::<Vec<_>>(), [2]);
     }
 
     #[test]

@@ -19,6 +19,11 @@ ignore = [
   { id = "RUSTSEC-2026-0370", reason = "zvariant: folded into zbus 6; we pin zbus =5.13.2 until the move" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names: folded into zbus 6; we pin zbus =5.13.2 until the move" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: folded into zbus 6; we pin zbus =5.13.2 until the move" },
+  # The Windows app draws the companion's words with ab_glyph, which parses
+  # fonts with this crate. The notice says "no further fixes", not a
+  # vulnerability, and only the fonts Windows itself installed are read, never
+  # a file from the network or the user. Plan: skrifa, when ab_glyph moves.
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained; reads only Windows' own font files" },
 ]
 
 [licenses]
@@ -31,6 +36,11 @@ allow = [
   "Unlicense",
   # Independent JPEG Group License, permissive (FSF free); jpeg-encoder, Linux client.
   "IJG",
+  # The Windows app draws its companion with tiny-skia (BSD-3-Clause), which
+  # brings arrayref (BSD-2-Clause) and zlib-rs (Zlib). All permissive.
+  "BSD-3-Clause",
+  "BSD-2-Clause",
+  "Zlib",
 ]
 # r-efi is offered as MIT OR Apache-2.0 OR LGPL-2.1-or-later; we take MIT or Apache-2.0.
 

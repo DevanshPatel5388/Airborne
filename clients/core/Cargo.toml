@@ -13,3 +13,5 @@ serde_json.workspace = true
 tungstenite.workspace = true
 airborne-protocol.workspace = true
 getrandom.workspace = true
+# The privacy rules (hide.rs); already locked through the brain crates.
+regex.workspace = true

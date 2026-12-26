@@ -88,6 +88,7 @@ changes, so every change goes through the same steps:
 4. **No remote telemetry or analytics,** ever. Local JSONL only.
 5. **Pin exact versions** for any new dependency and explain why it is needed.
 6. **No secrets in code, tests, fixtures or git history.**
+7. **Keep the privacy layer.** Never replace the source tree in one commit, and never remove or bypass `src/airborne/shield/`, `clients/core/src/hide.rs`, `clients/core/src/mask.rs` or `clients/windows/src/win/mask.rs` without the owner's explicit yes (`tests/test_shield_present.py`).
 
 ## Adding a provider
 

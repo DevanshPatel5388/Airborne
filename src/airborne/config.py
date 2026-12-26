@@ -103,6 +103,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Where the screen and the voice go: a cloned repo must not pick
         # another company than the one the user chose.
         "provider",
+        "free_only",
+        "unmasked_capture",
         "stt",
         "stt_early",
         # Live mode streams screen frames and the microphone to live_provider,
@@ -187,6 +189,12 @@ DRIVE_MAX_TURNS = 10
 class Config:
     provider: str = "openrouter:anthropic/claude-haiku-5.5"  # model_picks.json best overall
     decider: str = "openai:gpt-6-luna"
+    # Refuse paid models (shield/free.py). shield.harden turns it on for every
+    # command unless the user's own config file or environment names it.
+    free_only: bool = False
+    # Windows: let `airborne run` and local MCP tasks send the screen without the
+    # Windows client, which is what blacks out private areas.
+    unmasked_capture: bool = False
     dry_run: bool = True
 
     # capture

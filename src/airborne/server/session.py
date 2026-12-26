@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import math
 import struct
 import sys
@@ -24,7 +25,7 @@ from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
-from ..brain.prompt import BACKGROUND_HINT
+from ..brain.prompt import BACKGROUND_HINT, FOLLOW_HINT
 from ..commands import PIXELS
 from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
@@ -37,6 +38,7 @@ from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
 from ..safety.gate import TypedLine
+from ..shield.calls import task_problem
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
@@ -365,6 +367,8 @@ class Session:
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
         self.elements = ElementStore()  # accessibility element tables (ax.elements)
+        self.on_agent_reply = lambda d: None  # the hub: an answer to `agent.request`
+        self.focus_lag = 1.2  # dispatch.FOCUS_REPORT_LAG_S; shorter after an `open` the client followed
         # Acting modes: earlier tasks and how they ended, oldest first, so
         # "make it bigger" or "go back to the game" means something. Part of
         # the user's Memory: kept only while memory is on (memory.set with
@@ -446,8 +450,28 @@ class Session:
         Guide always (Guide never sends input). Otherwise only background
         mode for a client that limits capture and input to one declared app
         (`target_app`, e.g. FixtureApp in tests and benches): events then go
-        to that app's pid and nowhere else."""
-        return mode in ("dry-run", "guide") or (mode == "background" and bool(self.target_app) and not self.local)
+        to that app's pid and nowhere else. A client that follows `open` works
+        in the user's real apps: only a script file, set by a test, runs there."""
+        return mode in ("dry-run", "guide") or (
+            mode == "background"
+            and not self.local
+            and (bool(os.environ.get("AIRBORNE_FAKE_SCRIPT_FILE")) if self.follows else bool(self.target_app))
+        )
+
+    @property
+    def follows(self):
+        """The client shows one app at a time and `open` moves it to another
+        (capability `follow`, Background only)."""
+        return "follow" in self.capabilities and self.mode == "background" and not self.local
+
+    def retarget(self, app):
+        """The client now shows and acts in `app` only."""
+        if not isinstance(app, str) or not app.strip() or len(app) > 256 or not app.isprintable():
+            return
+        if app != self.target_app:
+            self.target_app = app
+            self.capture_mode = "app"
+            self.elements.clear()
 
     async def create(self, data):
         modes = data.get("modes", [])
@@ -866,6 +890,10 @@ class Session:
                 # session open so it can retry. Direct callers (bench) still get it.
                 with suppress(LiveStartError):
                     await self.live_start(d.get("provider"), speak=d.get("speak") is True)
+            case "agent.reply":
+                if "agents" not in self.capabilities:
+                    raise ValueError("not a client for other agents")
+                self.on_agent_reply(d)
             case "live.stop":
                 await self.live_stop()
             case "ax.result":
@@ -873,7 +901,7 @@ class Session:
             case "ax.elements":
                 # Only from a client bound to one target app: its tables hold
                 # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
+                if not (self.target_app or self.follows) or self.local:
                     raise ValueError("element tables need a client with a target app")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
@@ -1005,7 +1033,7 @@ class Session:
             gate=WireGate(self, decision),
             printer=lambda _: None,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=self.elements if (self.target_app or self.follows) and not self.local else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
@@ -1022,6 +1050,8 @@ class Session:
                 guide=guide,
                 platform=self.platform,
                 app_client=not self.local,
+                can_open="open" in self.capabilities and not self.local,
+                follow=self.follows,
                 background=self.mode == "background",
                 private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),
                 # Drawing is a client feature: only a client that says it
@@ -1032,6 +1062,8 @@ class Session:
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
+        if planning and self.follows:
+            b.hints.append(FOLLOW_HINT)
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []
@@ -1121,6 +1153,8 @@ class Session:
             )
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
+        if problem := task_problem(text):
+            raise ValueError(problem)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
@@ -1715,11 +1749,12 @@ class Session:
         if self.local and op == "run_task":
             self.validate_mode(args.get("mode") or self.mode)
         if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
-            from ..capture.backends import make_backend
+            from ..capture.backends import make_backend, require_masked
             from ..capture.capturer import Capturer
             from ..capture.displays import pick_display
             from ..capture.gate import ChangeGate
 
+            require_masked(self.cfg)
             self.capture = Capturer(
                 make_backend("auto", self.cfg.exclude_bundle_ids),
                 pick_display(self.cfg.display),

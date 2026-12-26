@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import httpx
 
+from ..shield import net
 from .structured import answers, levels, validate
 
 
@@ -89,6 +90,7 @@ class JevDecider:
         headers = {"Authorization": f"Bearer {key}"}
         if images and not self.openrouter:
             headers["TypeSafe-Danger-Zone-Images"] = "true"
+        net.check(self.base_url)
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
                 f"{self.base_url}/{path}",

@@ -23,3 +23,9 @@ python3 scripts/egress_audit.py
 ```
 
 The check fails if runtime code still names Walid, or if it names a host that is not an AI provider, loopback, the Airborne GitHub repo, or the speech-model download.
+
+That script only searches the source for names. What a running brain can reach is
+limited by `src/airborne/shield/net.py`: this computer, the hosts of the services
+in the config, and GitHub or a model download only while you ask for it.
+`tests/test_shield_net.py` checks refusals, redirects and that no other module
+opens a connection.

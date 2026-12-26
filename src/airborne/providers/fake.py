@@ -140,7 +140,7 @@ def create(model: str, config) -> FakeProvider:
     seed = os.environ.get("AIRBORNE_FAKE_UNRELIABLE")  # a seed: repeat and reorder chunks
     return FakeProvider(
         model,
-        SCRIPTS.get(model) or script,
+        script or SCRIPTS.get(model),
         delay_s=float(os.environ.get("AIRBORNE_FAKE_CHUNK_MS") or 0) / 1000,
         first_token_s=float(os.environ.get("AIRBORNE_FAKE_TTFT_MS") or 0) / 1000,
         unreliable_seed=int(seed) if seed and seed.strip().isdigit() else None,
