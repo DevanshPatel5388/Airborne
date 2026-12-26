@@ -42,6 +42,16 @@ function Until($what, $seconds, $test) {
   return $false
 }
 function Seen($title) { $h = [W]::FindWindowW("AirborneWindow", $title); return ($h -ne [IntPtr]::Zero) -and [W]::IsWindowVisible($h) }
+# The panel, open and staying open: it closes when another app comes to the
+# front, which an app that was just started does a moment later.
+function Panel {
+  for ($i = 1; $i -le 5; $i++) {
+    if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1 }
+    Start-Sleep -Milliseconds 300
+    if (Seen "Airborne") { if ($i -gt 1) { Write-Host "      the panel stayed at try $i" }; return }
+  }
+  Check $false "the panel opens and stays"
+}
 function Button($title, $name) {
   $h = [W]::FindWindowW("AirborneWindow", $title)
   for ($i = 0; $i -lt 40; $i++) {
@@ -82,9 +92,9 @@ Start-Sleep 2; (Shot "01-panel").Dispose()
 # Started by a program, not by a click, Windows may keep another window in front.
 $front = [U.F]::GetForegroundWindow() -eq [W]::FindWindowW("AirborneWindow", "Airborne")
 Write-Host "the panel is in front: $front"
-if (-not $front) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1; if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1 } }
+if (-not $front) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1; Panel }
 for ($n = 1; $n -le 3; $n++) {
-  if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1 }
+  Panel
   [System.Windows.Forms.SendKeys]::SendWait("search for Jev{ENTER}")
   Start-Sleep -Milliseconds 700; (Shot "02-task-$n-a").Dispose()
   Start-Sleep -Milliseconds 900; (Shot "02-task-$n-b").Dispose()
@@ -213,7 +223,7 @@ $said | ForEach-Object { Write-Host "  $_" }
 Check ($code -eq 0) "another agent opened Notepad through Airborne and heard it was done"
 Check ("$said" -match "does not hand out the screen") "it did not get the screen"
 Check ([bool](Note-Window)) "Notepad is open"
-if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1 }
+Panel
 if (Button "Airborne" "Settings") {
   $null = Until "Settings opens" 15 { Seen "Airborne Settings" }
   foreach ($p in "Agents", "Privacy", "Voice", "Safety", "About") { $null = Button "Airborne Settings" $p; Start-Sleep -Milliseconds 700; (Shot "15-settings-$p").Dispose() }
@@ -236,7 +246,7 @@ $null = Until "the panel opens" 30 { Seen "Airborne" }
 Start-Sleep 3; Ask "show me the search field"
 Start-Sleep -Milliseconds 1200; (Shot "10-guide").Dispose()
 $null = Until "Guide ends" 40 { $t = Tasks; $t.Count -ge 1 -and $t[0].state -in "done", "stopped" }
-if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1 }
+Panel
 $null = Button "Airborne" "Settings"
 $null = Until "Settings opens" 15 { Seen "Airborne Settings" }
 $null = Button "Airborne Settings" "Voice"; Start-Sleep -Milliseconds 500
