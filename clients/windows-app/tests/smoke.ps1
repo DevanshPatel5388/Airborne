@@ -35,7 +35,11 @@ function Shot($name) {
 function Until($what, $seconds, $test) {
   $t = Get-Date
   while (((Get-Date) - $t).TotalSeconds -lt $seconds) { if (& $test) { Check $true "$what ($([int]((Get-Date) - $t).TotalMilliseconds) ms)"; return $true }; Start-Sleep -Milliseconds 50 }
-  Check $false $what; return $false
+  Check $false $what
+  # What was on the screen instead, and whether the app still answers.
+  $script:Miss = [int]$script:Miss + 1; (Shot "99-miss-$Miss").Dispose()
+  if ($App) { $App.Refresh(); Write-Host "      the app answers: $($App.Responding); panel shown: $(Seen 'Airborne'), settings: $(Seen 'Airborne Settings')" }
+  return $false
 }
 function Seen($title) { $h = [W]::FindWindowW("AirborneWindow", $title); return ($h -ne [IntPtr]::Zero) -and [W]::IsWindowVisible($h) }
 function Button($title, $name) {
