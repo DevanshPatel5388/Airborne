@@ -14,6 +14,8 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::PSTR;
 
+use crate::voice::decibels;
+
 const PIECE: usize = 24_000 * 2 * 40 / 1000;
 const PIECES: usize = 6;
 
@@ -38,22 +40,44 @@ pub struct Mic {
     /// Loudness 0..=1000 of the last piece.
     pub level: Arc<AtomicU32>,
     pub failed: Arc<AtomicBool>,
+    /// The sound of the speakers is being taken out.
+    pub cancelled: Arc<AtomicBool>,
 }
 
 impl Mic {
     /// `sink` gets every piece, on the recording thread.
-    pub fn start(name: &str, sink: impl Fn(Vec<u8>) + Send + 'static) -> Mic {
-        let (stop, level, failed) = (
+    pub fn start(name: &str, mut sink: impl FnMut(Vec<u8>) + Send + 'static) -> Mic {
+        Mic::open(name, false, move |pcm, _| sink(pcm))
+    }
+
+    /// `cancel`: without the sound of the speakers, where this PC can do
+    /// that; `sink` hears with every piece whether it was.
+    pub fn open(name: &str, cancel: bool, mut sink: impl FnMut(Vec<u8>, bool) + Send + 'static) -> Mic {
+        let (stop, level, failed, cancelled) = (
             Arc::<AtomicBool>::default(),
             Arc::<AtomicU32>::default(),
             Arc::<AtomicBool>::default(),
+            Arc::<AtomicBool>::default(),
         );
         let device = names().iter().position(|n| n == name).map(|i| i as u32);
-        let (s, l, f) = (stop.clone(), level.clone(), failed.clone());
+        // An unplugged microphone: the default one, as below.
+        let name = device.map(|_| name.to_string()).unwrap_or_default();
+        let (s, l, f, c) = (stop.clone(), level.clone(), failed.clone(), cancelled.clone());
         let thread = std::thread::Builder::new()
             .name("airborne-mic".into())
             .spawn(move || {
-                if record(device, &s, &l, &sink).is_none() {
+                if cancel {
+                    let clean = super::echo::record(&name, &s, &mut |pcm| {
+                        c.store(true, Ordering::SeqCst);
+                        l.store(loudness(&pcm), Ordering::Relaxed);
+                        sink(pcm, true);
+                    });
+                    c.store(false, Ordering::SeqCst);
+                    if clean.is_ok() {
+                        return;
+                    }
+                }
+                if record(device, &s, &l, &mut |pcm| sink(pcm, false)).is_none() {
                     f.store(true, Ordering::SeqCst);
                 }
             })
@@ -63,6 +87,7 @@ impl Mic {
             thread,
             level,
             failed,
+            cancelled,
         }
     }
 }
@@ -77,7 +102,7 @@ impl Drop for Mic {
     }
 }
 
-fn record(device: Option<u32>, stop: &AtomicBool, level: &AtomicU32, sink: &dyn Fn(Vec<u8>)) -> Option<()> {
+fn record(device: Option<u32>, stop: &AtomicBool, level: &AtomicU32, sink: &mut dyn FnMut(Vec<u8>)) -> Option<()> {
     let format = WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_PCM as u16,
         nChannels: 1,
@@ -160,12 +185,5 @@ fn record(device: Option<u32>, stop: &AtomicBool, level: &AtomicU32, sink: &dyn 
 }
 
 fn loudness(pcm: &[u8]) -> u32 {
-    let n = (pcm.len() / 2).max(1) as f64;
-    let sum: f64 = pcm
-        .chunks_exact(2)
-        .map(|s| f64::from(i16::from_le_bytes([s[0], s[1]])).powi(2))
-        .sum();
-    // Speech is around -50 to -15 dB.
-    let db = 20.0 * ((sum / n).sqrt() / 32768.0).max(1e-6).log10();
-    (((db + 55.0) / 40.0).clamp(0.0, 1.0) * 1000.0) as u32
+    (((decibels(pcm) + 55.0) / 40.0).clamp(0.0, 1.0) * 1000.0) as u32
 }

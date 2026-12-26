@@ -64,7 +64,7 @@ pub fn disclosure(s: &Settings) -> String {
         "Airborne reads your screen and the text of the app you are using on this PC only, while a task runs."
             .to_string()
     } else {
-        let voice = if s.speech == "off" && !s.live {
+        let voice = if s.speech != "gemini" && !s.live {
             ""
         } else {
             ", your voice"
@@ -100,7 +100,7 @@ pub fn sending(s: &Settings, active: bool) -> String {
     let what = match (s.private, s.private_app.as_str()) {
         (true, "") => return "Private mode: pick an app to share in Settings".into(),
         (true, app) => format!("only {app}"),
-        (false, _) if s.speech == "off" && !s.live => "your screen and app text".into(),
+        (false, _) if s.speech != "gemini" && !s.live => "your screen and app text".into(),
         (false, _) => "your screen, voice and app text".into(),
     };
     match (r.is_empty(), active) {

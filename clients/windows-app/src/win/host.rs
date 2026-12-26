@@ -100,8 +100,8 @@ impl Host for WinHost {
             )
             .env("AIRBORNE_STT_LANGUAGE", &s.language)
             .env_remove("AIRBORNE_LIVE_PROVIDER");
-        if s.live {
-            cmd.env("AIRBORNE_LIVE_PROVIDER", "gemini-live:gemini-live-1");
+        if let Some(model) = s.live_model() {
+            cmd.env("AIRBORNE_LIVE_PROVIDER", model);
         }
         // Only the keys this choice needs, only in that process.
         for p in &text::PROVIDERS {

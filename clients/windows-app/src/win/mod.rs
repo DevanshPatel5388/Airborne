@@ -2,6 +2,8 @@
 //! queue what happened; the main loop handles it with the whole app in hand,
 //! so nothing is ever entered twice.
 
+pub mod echo;
+pub mod hear;
 mod host;
 mod mic;
 mod overlay;
@@ -12,9 +14,9 @@ mod web;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use airborne_client_core::safety::EVENT_TAG;
@@ -53,6 +55,7 @@ use crate::data::{Shortcut, Store};
 use crate::model::{Act, App};
 use crate::paint::{self, Canvas, Fonts, Pill};
 use crate::text;
+use crate::voice::Gate;
 use crate::worker::{Cmd, Out, Worker};
 
 const CLASS: PCWSTR = w!("AirborneWindow");
@@ -217,6 +220,11 @@ const STOP: i32 = 4;
 type Notes = Option<Value>;
 /// A key check that finished: the provider and what to say.
 type Checked = (&'static str, String);
+/// What was said, or why it is not known.
+type Words = Result<String, String>;
+
+/// Two minutes of PCM16 at 24 kHz.
+const LONGEST_RECORDING: usize = 120 * 48_000;
 
 struct Shell {
     main: HWND,
@@ -226,6 +234,9 @@ struct Shell {
     stops: Arc<AtomicU64>,
     checks: (Sender<Checked>, Receiver<Checked>),
     notes: (Sender<Notes>, Receiver<Notes>),
+    words: (Sender<Words>, Receiver<Words>),
+    /// The recording for the recognizer on this PC.
+    said: Arc<Mutex<Vec<u8>>>,
     front: Arc<AtomicIsize>,
     env: Option<web::Env>,
     webs: Vec<Web>,
@@ -377,6 +388,8 @@ fn run() -> Result<(), String> {
         stops,
         checks: channel(),
         notes: channel(),
+        words: channel(),
+        said: Arc::default(),
         front,
         env: None,
         webs: Vec::new(),
@@ -476,6 +489,11 @@ impl Shell {
             }
             while let Ok(v) = self.notes.1.try_recv() {
                 self.app.got_notes(v);
+                self.dirty = true;
+            }
+            while let Ok(words) = self.words.1.try_recv() {
+                let acts = self.app.heard(words, self.now());
+                self.do_all(acts);
                 self.dirty = true;
             }
             self.push(false);
@@ -586,6 +604,9 @@ impl Shell {
             self.ask_notes(vec!["list".into()]);
             return;
         }
+        if m["name"] == "language" {
+            self.app.hears = hear::ready(&self.app.settings.language);
+        }
         let look = m["name"] == "glass";
         let private = matches!(m["name"].as_str(), Some("let_model_see" | "show_buddy"));
         self.do_all(acts);
@@ -663,16 +684,37 @@ impl Shell {
                 }
                 Act::Shortcuts => self.hotkeys(),
                 Act::StartAtLogin(on) => sys::start_at_login(on),
+                Act::Hear(true) => {
+                    self.trying = None;
+                    let said = Arc::<Mutex<Vec<u8>>>::default();
+                    self.said = said.clone();
+                    self.mic = Some(mic::Mic::start(&self.app.settings.microphone, move |pcm| {
+                        let mut s = said.lock().unwrap_or_else(|e| e.into_inner());
+                        if s.len() < LONGEST_RECORDING {
+                            s.extend(pcm);
+                        }
+                    }));
+                }
+                Act::Hear(false) => {
+                    self.mic = None; // the last piece is in
+                    self.app.buddy.set_mic(0.0);
+                    self.work_out();
+                }
                 Act::Talk(true) => {
                     self.trying = None;
                     let to = self.to_worker.clone();
                     let speaking = self.player.speaking.clone();
-                    self.mic = Some(mic::Mic::start(&self.app.settings.microphone, move |mut pcm| {
-                        if speaking.load(Ordering::SeqCst) {
-                            pcm.fill(0); // its own voice from the speakers
-                        }
-                        let _ = to.send(Cmd::Audio(pcm));
-                    }));
+                    let cancel = self.app.live && self.app.settings.talk_over;
+                    let mut gate = Gate::default();
+                    self.mic = Some(mic::Mic::open(
+                        &self.app.settings.microphone,
+                        cancel,
+                        move |pcm, cancelled| {
+                            // Its own voice from the speakers never goes back to it.
+                            let pcm = gate.pass(pcm, speaking.load(Ordering::SeqCst), cancelled);
+                            let _ = to.send(Cmd::Audio(pcm));
+                        },
+                    ));
                 }
                 Act::Talk(false) => {
                     self.mic = None;
@@ -688,6 +730,20 @@ impl Shell {
             }
         }
         self.pace();
+    }
+
+    /// What was just recorded, as text, on a thread of its own.
+    fn work_out(&mut self) {
+        let said = std::mem::take(&mut *self.said.lock().unwrap_or_else(|e| e.into_inner()));
+        let language = self.app.settings.language.clone();
+        let (tell, main) = (self.words.0.clone(), self.main.0 as isize);
+        std::thread::spawn(move || {
+            let _ = tell.send(hear::words(&said, &language));
+            // SAFETY: a posted message.
+            unsafe {
+                let _ = PostMessageW(Some(probe::hwnd(main)), WM_WAKE, WPARAM(0), LPARAM(0));
+            }
+        });
     }
 
     /// On its own thread: the brain's Python takes a moment to start.
@@ -943,6 +999,7 @@ impl Shell {
     fn devices(&mut self) {
         self.app.mics = mic::names();
         self.app.mic_access = sys::mic_access(!self.app.mics.is_empty());
+        self.app.hears = hear::ready(&self.app.settings.language);
         let mut apps: Vec<String> = Vec::new();
         for (_, w) in probe::windows() {
             if w.on_screen
@@ -1008,6 +1065,11 @@ impl Shell {
                 self.do_all(acts);
                 self.dirty = true;
             }
+        }
+        let clear = self.app.live && self.mic.as_ref().is_some_and(|m| m.cancelled.load(Ordering::SeqCst));
+        if clear != self.app.clear {
+            self.app.clear = clear;
+            self.dirty = true;
         }
         if let Some(m) = &self.mic {
             let level = f64::from(m.level.load(Ordering::Relaxed)) / 1000.0;

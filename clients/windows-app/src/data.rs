@@ -113,7 +113,7 @@ pub struct Settings {
     pub let_model_see: bool,
     /// The desktop shows softly through the windows (Windows 11).
     pub glass: bool,
-    /// Speech to text: "off" or "gemini".
+    /// Speech to text: "off", "windows" (on this PC) or "gemini".
     pub speech: String,
     pub language: String,
     pub microphone: String,
@@ -123,6 +123,8 @@ pub struct Settings {
     /// Live mode may be turned on from the panel: it streams the microphone
     /// and the screen to Google while it is on.
     pub live: bool,
+    /// Live keeps listening while it talks, and stops when the user does.
+    pub talk_over: bool,
     /// Programs on this PC may give Airborne tasks (MCP).
     pub agents: bool,
     /// Show what Guide draws on the screen.
@@ -161,6 +163,7 @@ impl Default for Settings {
             speak_replies: false,
             speak_rate: 0.5,
             live: false,
+            talk_over: true,
             agents: false,
             drawings: true,
             pointer_tolerance: "standard".into(),
@@ -184,9 +187,17 @@ impl Settings {
     pub fn spec(&self) -> String {
         format!("{}:{}", self.provider().vendor, self.model.trim())
     }
+    /// The live model: one that listens while it speaks, or one that takes turns.
+    pub fn live_model(&self) -> Option<&'static str> {
+        self.live.then_some(if self.talk_over {
+            "gemini-duplex:gemini-live-duplex-1"
+        } else {
+            "gemini-live:gemini-live-1"
+        })
+    }
     /// Everything that reaches the brain only when it starts.
     pub fn brain_key(&self) -> (String, String, String) {
-        let speech = format!("{} live={}", self.speech, self.live);
+        let speech = format!("{} live={:?}", self.speech, self.live_model());
         (self.spec(), speech, self.language.clone())
     }
     /// Change one setting from a window. Unknown names and wrong types change

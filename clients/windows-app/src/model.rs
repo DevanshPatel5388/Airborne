@@ -30,6 +30,9 @@ pub enum Act {
     Shortcuts,
     StartAtLogin(bool),
     Talk(bool),
+    /// Record for the recognizer on this PC; false: turn it into words
+    /// (`App::heard`).
+    Hear(bool),
     /// The microphone level bar in Settings and setup.
     TryMic,
     Quit,
@@ -49,6 +52,13 @@ pub struct App {
     pub listening: bool,
     /// Live is on: the microphone is open.
     pub live: bool,
+    /// The microphone gives Live a voice without the speakers in it.
+    pub clear: bool,
+    /// This PC can turn the chosen language into text by itself.
+    pub hears: bool,
+    /// The recording is for that, and what was said is being worked out.
+    here: bool,
+    working_out: bool,
     /// The user's notes per app, as the brain keeps them.
     pub notes: std::collections::BTreeMap<String, Vec<String>>,
     pub notes_error: String,
@@ -353,6 +363,10 @@ impl App {
         if !down {
             self.listening = false;
             self.buddy.set(State::Thinking, "Thinking", now);
+            if std::mem::take(&mut self.here) {
+                self.working_out = true;
+                return vec![Act::Hear(false)];
+            }
             return vec![Act::Talk(false), Act::Worker(Cmd::TalkEnd)];
         }
         if let Some(acts) = self.blocked(now) {
@@ -361,6 +375,19 @@ impl App {
         if self.settings.speech == "off" {
             self.note = "Voice is off. Turn it on in Settings > Voice, or type here.".into();
             return vec![Act::Open("panel")];
+        }
+        if self.settings.speech == "windows" {
+            if !self.hears {
+                self.note = "Windows has no speech recognition for this language. See Settings > Voice.".into();
+                return vec![Act::Open("panel")];
+            }
+            // Nothing is shared until there are words.
+            self.note.clear();
+            self.listening = true;
+            self.here = true;
+            self.working_out = false;
+            self.buddy.set(State::Listening, "Listening", now);
+            return vec![Act::Hush, Act::Hear(true)];
         }
         self.answer.clear();
         self.trouble.clear();
@@ -373,8 +400,28 @@ impl App {
         vec![Act::Hush, Act::Worker(Cmd::TalkStart { memory }), Act::Talk(true)]
     }
 
+    /// What the recognizer on this PC made of the recording.
+    pub fn heard(&mut self, words: Result<String, String>, now: f64) -> Vec<Act> {
+        if !std::mem::take(&mut self.working_out) {
+            return Vec::new(); // stopped meanwhile
+        }
+        let why = match words {
+            Ok(w) if !w.trim().is_empty() => return self.ask(&w, now),
+            Ok(_) => "I did not catch that. Hold the keys, say it, then let go.".into(),
+            Err(e) => e,
+        };
+        self.note = why;
+        if !self.active {
+            self.buddy.set(State::Idle, "", now);
+        }
+        vec![Act::Open("panel")]
+    }
+
     pub fn stop(&mut self) -> Vec<Act> {
         let mut acts = vec![Act::Hush, Act::Worker(Cmd::Stop)];
+        if (std::mem::take(&mut self.here) | std::mem::take(&mut self.working_out)) && !self.active {
+            self.buddy.set(State::Idle, "", 0.0);
+        }
         if std::mem::take(&mut self.listening) | std::mem::take(&mut self.live) {
             acts.push(Act::Talk(false));
             acts.push(Act::Mute);
@@ -753,6 +800,7 @@ impl App {
                     "gemini" => Some("https://aistudio.google.com/apikey"),
                     "openrouter" => Some("https://openrouter.ai/keys"),
                     "mic" => Some("ms-settings:privacy-microphone"),
+                    "speech" => Some("ms-settings:regionlanguage"),
                     "source" => Some("https://github.com/DevanshPatel5388/Airborne"),
                     _ => None,
                 }
@@ -834,7 +882,7 @@ impl App {
             "settings": s,
             "status": word, "tone": tone,
             "problem": if self.brain == "failed" { self.problem.as_str() } else { "" },
-            "active": self.active, "listening": self.listening, "paused": self.paused, "live": self.live,
+            "active": self.active, "listening": self.listening, "paused": self.paused, "live": self.live, "clear": self.clear, "hears": self.hears,
             "notes": self.notes, "notes_error": self.notes_error, "mcp": self.mcp,
             "note": self.note, "answer": self.answer, "trouble": self.trouble,
             "sending": text::sending(s, self.active),
@@ -1018,6 +1066,52 @@ mod tests {
         assert!(closes(a.stop()) && !a.live);
         a.go_live(4.0);
         assert!(closes(a.go_live(5.0)) && !a.live);
+    }
+
+    #[test]
+    fn speech_on_this_pc_shares_nothing_until_there_are_words() {
+        let mut a = app();
+        a.settings.speech = "windows".into();
+        a.settings.accepted = Some(Vec::new());
+        assert!(a.settings.recipients().is_empty(), "nobody gets the recording");
+        assert!(matches!(&a.talk(true, 1.0)[..], [Act::Open("panel")]) && !a.listening);
+        a.hears = true;
+        let press = |a: &mut App| {
+            assert!(matches!(&a.talk(true, 1.0)[..], [Act::Hush, Act::Hear(true)]));
+            assert!(a.listening && !a.active, "no task, no picture of the screen");
+            assert!(matches!(&a.talk(false, 2.0)[..], [Act::Hear(false)]));
+        };
+        press(&mut a);
+        let run = a.heard(Ok("open notepad".into()), 3.0);
+        assert!(matches!(&run[..], [_, Act::Worker(Cmd::Run { text, .. })] if text == "open notepad"));
+        a.active = false;
+        // Nothing said, or no recognizer: a note, no task.
+        for words in [Ok("  ".to_string()), Err("no recognizer".to_string())] {
+            press(&mut a);
+            assert!(matches!(&a.heard(words, 3.0)[..], [Act::Open("panel")]));
+            assert!(!a.active && !a.note.is_empty() && a.buddy.state == State::Idle);
+        }
+        // Stopped while the words were worked out: they start nothing.
+        press(&mut a);
+        a.stop();
+        assert!(a.heard(Ok("delete it".into()), 3.0).is_empty());
+        // Stopped while recording: the microphone closes, letting go does nothing.
+        a.talk(true, 4.0);
+        assert!(a.stop().iter().any(|x| matches!(x, Act::Talk(false))));
+        assert!(a.talk(false, 5.0).is_empty());
+    }
+
+    #[test]
+    fn live_listens_while_it_speaks_unless_the_user_turned_that_off() {
+        let mut s = Settings::default();
+        assert_eq!(s.live_model(), None);
+        s.live = true;
+        assert_eq!(s.live_model(), Some("gemini-duplex:gemini-live-duplex-1"));
+        let before = s.brain_key();
+        assert!(s.set("talk_over", &json!(false)));
+        assert_eq!(s.live_model(), Some("gemini-live:gemini-live-1"));
+        assert_ne!(s.brain_key(), before, "the brain starts again with it");
+        assert_eq!(s.recipients(), ["Google"]);
     }
 
     #[test]

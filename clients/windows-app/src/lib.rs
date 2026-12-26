@@ -8,6 +8,7 @@ pub mod model;
 pub mod pages;
 pub mod paint;
 pub mod text;
+pub mod voice;
 #[cfg(windows)]
 pub mod win;
 pub mod worker;
