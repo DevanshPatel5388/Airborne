@@ -7,9 +7,6 @@ import json
 import pytest
 
 import airborne.mcp as mcp_mod
-from airborne import server
-from airborne.config import Config
-from airborne.server import Hub
 from airborne.server.agents import Agents, door
 
 
@@ -64,35 +61,27 @@ def test_the_app_answers_a_request_once_and_a_refusal_is_an_error():
         asyncio.run(go({"error": "Airborne is paused."}))
 
 
-def test_the_windows_app_between_tasks_is_not_mistaken_for_no_app(monkeypatch):
-    monkeypatch.setattr(server.sys, "platform", "win32")
+@pytest.mark.parametrize("answer, why", [(None, "Airborne is not open"), ({"offline": True}, "Settings > Agents")])
+def test_the_apps_entry_never_falls_back_to_its_own_capture(monkeypatch, tmp_path, answer, why):
+    """No app, or an app between tasks that keeps its door shut."""
 
-    class Writer:
-        data = b""
+    async def go():
+        async def reply(reader, writer):
+            await reader.readline()
+            writer.write(json.dumps(answer).encode() + b"\n")
+            await writer.drain()
+            writer.close()
 
-        def write(self, b):
-            self.data += b
+        async with await asyncio.start_server(reply, "127.0.0.1", 0) as s:
+            end = {"port": s.sockets[0].getsockname()[1], "token": "t"}
+            if answer:
+                (tmp_path / "control-8767").write_text(json.dumps(end))  # the app took a later port
+            await mcp_mod.Bridge().call("observe")
 
-        async def drain(self):
-            pass
-
-        def close(self):
-            pass
-
-    async def ask(hub):
-        reader, w = asyncio.StreamReader(), Writer()
-        reader.feed_data(b'{"op": "observe"}\n')
-        await hub.control(reader, w)
-        return json.loads(w.data)
-
-    cfg = Config(provider="fake:demo", decider="fake")
-    assert "Settings > Agents" in asyncio.run(ask(Hub(cfg, owner_token="7" * 64)))["error"]
-    assert asyncio.run(ask(Hub(cfg))) == {"offline": True}
-
-
-def test_the_apps_entry_never_falls_back_to_its_own_capture(monkeypatch, tmp_path):
     monkeypatch.setattr(mcp_mod, "socket_path", lambda port: tmp_path / f"control-{port}")
+    monkeypatch.setattr(mcp_mod.sys, "platform", "win32")
     monkeypatch.setenv("AIRBORNE_MCP_APP_ONLY", "1")
+    monkeypatch.delenv("AIRBORNE_PORT", raising=False)
     monkeypatch.setattr(mcp_mod, "Session", None)
-    with pytest.raises(ValueError, match="Airborne is not open"):
-        asyncio.run(mcp_mod.Bridge().call("observe"))
+    with pytest.raises(ValueError, match=why):
+        asyncio.run(go())

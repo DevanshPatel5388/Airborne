@@ -23,7 +23,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
-from .agents import NOT_READY, Agents, door
+from .agents import Agents, door
 from .dispatch import DryRunOnly, MissingKey
 from .session import Session
 
@@ -200,9 +200,6 @@ class Hub:
                     presented = req.pop("token", None) if isinstance(req, dict) else None
                     if not isinstance(presented, str) or not hmac.compare_digest(presented, token):
                         raise ValueError("unauthorized")
-                if not self.sessions and self.owner_only and sys.platform == "win32":
-                    # The Windows app connects for its own tasks only.
-                    raise ValueError(NOT_READY)
                 if not self.sessions:
                     result = {"offline": True}
                 elif len(self.sessions) > 1:

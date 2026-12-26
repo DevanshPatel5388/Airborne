@@ -21,6 +21,7 @@ OFF = (
     '"Let other agents give Airborne tasks"'
 )
 NOT_READY = f"Airborne is starting, or it is closed to other programs. {OFF}, then try again"
+NOT_OPEN = "Airborne is not open. Open it, turn on Settings > Agents, and try again"
 OWN_CHOICE = "the Airborne app decides this itself: the user picks the {} in the app"
 NO_SCREEN = (
     "the Airborne app does not hand out the screen or its input. Use airborne_run_task and follow it with "

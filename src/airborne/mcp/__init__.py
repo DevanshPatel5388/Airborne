@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from ..config import load_config
 from ..server import Session, socket_path
+from ..server.agents import NOT_OPEN, NOT_READY
 from ..shield import harden
 
 Mode = Literal["dry-run", "background", "drive", "guide"]
@@ -113,7 +114,7 @@ class Bridge:
                 await self.close()
                 return response["value"]
         if os.getenv("AIRBORNE_MCP_APP_ONLY") == "1":
-            raise ValueError("Airborne is not open. Open it, turn on Settings > Agents, and try again")
+            raise ValueError(NOT_READY if conn is not None else NOT_OPEN)
         if not self.local:
             self.local = Session(harden(load_config()))
         return await self.local.call(op, **args)
