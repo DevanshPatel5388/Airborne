@@ -23,10 +23,10 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetClientRect, HWND_TOPMOST, IsIconic, IsWindowVisible, SW_HIDE, SW_RESTORE,
-    SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    CreateWindowExW, DestroyWindow, GetClientRect, GetForegroundWindow, HWND_TOPMOST, IsIconic, IsWindowVisible,
+    SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity,
+    SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE, WS_CAPTION, WS_CLIPCHILDREN,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 use windows::core::{HSTRING, Interface, PWSTR};
 
@@ -85,6 +85,8 @@ pub struct Web {
     sent: String,
     /// The page's own `hello`: it can take state.
     pub ready: bool,
+    /// What to show once the page is there: it hears nothing before that.
+    waiting: Option<String>,
     /// Windows blurs behind it.
     pub glass: bool,
 }
@@ -219,6 +221,7 @@ impl Web {
                 size: (w, h),
                 sent: String::new(),
                 ready: false,
+                waiting: None,
                 glass: false,
             };
             me.glass = me.theme(dark, glass);
@@ -369,7 +372,23 @@ impl Web {
             let _ = SetForegroundWindow(self.hwnd);
             self.focus();
         }
-        self.post(&serde_json::json!({ "show": extra }).to_string());
+        let show = serde_json::json!({ "show": extra }).to_string();
+        if self.ready {
+            self.post(&show);
+        } else {
+            self.waiting = Some(show);
+        }
+    }
+    /// The page has its state: show what was asked for while it loaded, and
+    /// let the keys reach it.
+    pub fn shown(&mut self) {
+        if let Some(show) = self.waiting.take() {
+            self.post(&show);
+            // SAFETY: a plain query.
+            if unsafe { GetForegroundWindow() } == self.hwnd {
+                self.focus();
+            }
+        }
     }
 
     pub fn focus(&self) {
