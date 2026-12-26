@@ -143,5 +143,8 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name Airborne-installer --dir out
           cd out
           sha256sum -- *.msi > SHA256SUMS.txt
-          gh release create "$TAG" ./*.msi SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+          export GH_REPO="$GITHUB_REPOSITORY"
+          # Publishing a release on GitHub makes the tag: then it is there already.
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --prerelease \
             --title "Airborne for Windows ($TAG)" --notes-file ../docs/release-notes/windows.md
+          gh release upload "$TAG" ./*.msi SHA256SUMS.txt --clobber
