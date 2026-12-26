@@ -75,6 +75,10 @@ Start-App $base
 $null = Until "the panel opens" 30 { Seen "Airborne" }
 $null = Until "the brain answers" 60 { @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -ge 8765 -and $_.LocalPort -lt 8785 }).Count -gt 0 }
 Start-Sleep 2; (Shot "01-panel").Dispose()
+# Started by a program, not by a click, Windows may keep another window in front.
+$front = [U.F]::GetForegroundWindow() -eq [W]::FindWindowW("AirborneWindow", "Airborne")
+Write-Host "the panel is in front: $front"
+if (-not $front) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1; if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1 } }
 for ($n = 1; $n -le 3; $n++) {
   if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1 }
   [System.Windows.Forms.SendKeys]::SendWait("search for Jev{ENTER}")

@@ -579,7 +579,11 @@ impl Shell {
                 if let Some(w) = self.web(id) {
                     w.ready = true;
                 }
-                return self.push(true);
+                self.push(true);
+                if let Some(w) = self.web(id) {
+                    w.shown();
+                }
+                return;
             }
             "fit" => {
                 let h = m["height"].as_f64().unwrap_or(0.0) as i32;
