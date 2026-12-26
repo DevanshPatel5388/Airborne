@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::buddy::{self, Buddy, State};
 use crate::data::{KEEP_TASKS, Memory, Settings, Step, Store, Task};
 use crate::text;
-use crate::worker::{Cmd, Out};
+use crate::worker::{Asked, Cmd, Out};
 
 pub enum Act {
     Worker(Cmd),
@@ -18,6 +18,11 @@ pub enum Act {
     /// Read text aloud.
     Speak(String),
     Hush,
+    /// The live model's voice, and what is left of it dropped.
+    Play(Vec<u8>),
+    Mute,
+    /// The brain's `notes --json` with these arguments.
+    Notes(Vec<String>),
     /// Store or delete a key (Credential Manager), then check it.
     SaveKey(&'static str, String),
     DeleteKey(&'static str),
@@ -42,6 +47,15 @@ pub struct App {
     pub problem: String,
     pub active: bool,
     pub listening: bool,
+    /// Live is on: the microphone is open.
+    pub live: bool,
+    /// The user's notes per app, as the brain keeps them.
+    pub notes: std::collections::BTreeMap<String, Vec<String>>,
+    pub notes_error: String,
+    /// What another agent's settings need to reach this app.
+    pub mcp: String,
+    /// "Windows 11 (26100)", for the report.
+    pub system: String,
     pub paused: bool,
     pub answer: String,
     pub trouble: String,
@@ -161,8 +175,151 @@ impl App {
             Act::Worker(Cmd::Run {
                 text: words.to_string(),
                 memory,
+                agent: None,
             }),
         ]
+    }
+
+    /// Another agent asks for a task: the same rules as for the user's own.
+    fn agent(&mut self, d: &Value, now: f64) -> Vec<Act> {
+        if d["op"] == "stop" {
+            return if self.active { self.stop() } else { Vec::new() };
+        }
+        let id = d["request_id"].as_str().unwrap_or("").to_string();
+        let text = d["text"].as_str().unwrap_or("").trim().to_string();
+        let refuse = |why: &str| vec![Act::Worker(Cmd::Refuse(id.clone(), why.to_string()))];
+        if !self.settings.agents {
+            return refuse("Other agents are turned off in Airborne's settings.");
+        }
+        if self.active {
+            return refuse("Airborne is busy with another task. Try again when it is done.");
+        }
+        if text.is_empty() {
+            return refuse("The task has no text.");
+        }
+        if self.blocked(now).is_some() {
+            return refuse(&self.note.clone());
+        }
+        self.answer.clear();
+        self.trouble.clear();
+        self.note = "Another agent asked for this task.".into();
+        self.sent = text.clone();
+        self.active = true;
+        self.buddy.set(State::Thinking, "Thinking", now);
+        vec![
+            Act::Hush,
+            Act::Worker(Cmd::Run {
+                text,
+                memory: String::new(),
+                agent: Some(Asked {
+                    id,
+                    dry_run: d["mode"] == "dry-run",
+                }),
+            }),
+        ]
+    }
+
+    /// Live on or off.
+    pub fn go_live(&mut self, now: f64) -> Vec<Act> {
+        if self.live {
+            self.live = false;
+            return vec![
+                Act::Mute,
+                Act::Talk(false),
+                Act::Worker(Cmd::Live(false, String::new())),
+            ];
+        }
+        if let Some(acts) = self.blocked(now) {
+            return acts;
+        }
+        if !self.settings.live || !self.keys.contains(&"Gemini") {
+            self.note = "Live needs a Gemini key and the switch in Settings > Voice.".into();
+            return vec![Act::Open("panel")];
+        }
+        self.answer.clear();
+        self.trouble.clear();
+        self.note.clear();
+        self.live = true;
+        self.active = true;
+        self.buddy.set(State::Listening, "Live", now);
+        let memory = self.context();
+        vec![Act::Hush, Act::Worker(Cmd::Live(true, memory)), Act::Talk(true)]
+    }
+
+    /// What `notes --json` answered.
+    pub fn got_notes(&mut self, v: Option<Value>) {
+        let Some(v) = v else {
+            self.notes_error = "The notes could not be read. Try again.".into();
+            return;
+        };
+        self.notes_error = v["error"].as_str().unwrap_or("").into();
+        self.notes = serde_json::from_value(v["apps"].clone()).unwrap_or_default();
+    }
+
+    /// For a bug report: settings and states only. No key, no request text,
+    /// nothing seen on the screen.
+    pub fn report(&self) -> String {
+        let s = &self.settings;
+        let on = |b: bool| if b { "on" } else { "off" };
+        let mut out = vec![
+            "Airborne report (no keys, no request text, no screen content)".to_string(),
+            format!("App: {} on {}", env!("CARGO_PKG_VERSION"), self.system),
+            format!(
+                "Mode: {}, private mode {}, Drive allowed: {}",
+                s.mode,
+                on(s.private),
+                on(s.drive_consent)
+            ),
+            format!(
+                "Model: {} / {}, key saved: {}",
+                s.provider,
+                s.model,
+                on(self.keys.contains(&s.provider().name))
+            ),
+            format!(
+                "Voice: {}, Live {}, microphone {}",
+                s.speech,
+                on(s.live),
+                self.mic_access
+            ),
+            format!(
+                "Other agents {}, memory {}, notes for {} apps",
+                on(s.agents),
+                on(s.memory),
+                self.notes.len()
+            ),
+            format!("Brain: {}", self.brain),
+        ];
+        if let Some(t) = self.tasks.first() {
+            let secs = t.ended.unwrap_or(t.started).saturating_sub(t.started) as f64 / 1000.0;
+            let failed = t.steps.iter().filter(|s| s.status == "failed").count();
+            out.push(format!(
+                "Last task: {}, {} mode, {} steps ({failed} failed), {secs:.1} s",
+                t.state,
+                t.mode,
+                t.steps.len()
+            ));
+        }
+        let problem = if self.trouble.is_empty() {
+            &self.problem
+        } else {
+            &self.trouble
+        };
+        if !problem.is_empty() {
+            // Quoted words may be the request's or the screen's.
+            let mut quoted = false;
+            let safe: String = airborne_client_core::hide::hide(problem)
+                .chars()
+                .filter(|c| {
+                    let mark = matches!(c, '"' | '“' | '”');
+                    quoted ^= mark;
+                    mark || !quoted
+                })
+                .take(400)
+                .collect();
+            out.push(format!("Last problem: {safe}"));
+        }
+        out.join("\n") + "\n"
     }
 
     /// Why nothing may start right now, and where that is solved.
@@ -190,7 +347,7 @@ impl App {
 
     /// The talk keys went down or up (or the mic button toggled).
     pub fn talk(&mut self, down: bool, now: f64) -> Vec<Act> {
-        if down == self.listening {
+        if down == self.listening || self.live {
             return Vec::new();
         }
         if !down {
@@ -218,8 +375,9 @@ impl App {
 
     pub fn stop(&mut self) -> Vec<Act> {
         let mut acts = vec![Act::Hush, Act::Worker(Cmd::Stop)];
-        if std::mem::take(&mut self.listening) {
+        if std::mem::take(&mut self.listening) | std::mem::take(&mut self.live) {
             acts.push(Act::Talk(false));
+            acts.push(Act::Mute);
         }
         acts
     }
@@ -265,6 +423,8 @@ impl App {
                 self.problem = why;
             }
             Out::Began { .. } => {}
+            Out::Voice(pcm) => acts.push(Act::Play(pcm)),
+            Out::Draw(..) if !self.settings.drawings => {}
             Out::Event(text) => {
                 if let Ok(v) = serde_json::from_str::<Value>(&text) {
                     self.event(&v, now, &mut acts);
@@ -302,7 +462,10 @@ impl App {
             }
             Out::Ended(why) => {
                 self.active = false;
-                if std::mem::take(&mut self.listening) {
+                if self.note == "Another agent asked for this task." {
+                    self.note.clear();
+                }
+                if std::mem::take(&mut self.listening) | std::mem::take(&mut self.live) {
                     acts.push(Act::Talk(false));
                 }
                 let failed = why.is_some() || !self.trouble.is_empty();
@@ -352,8 +515,22 @@ impl App {
         let str_of = |k: &str| d[k].as_str().unwrap_or("").to_string();
         match v["type"].as_str().unwrap_or("") {
             "task.updated" => self.task(d),
+            "agent.request" => acts.extend(self.agent(d, now)),
+            "live.transcript" => {
+                let words = str_of("text");
+                let yours = d["role"] == "user";
+                self.buddy.say(&words, yours, now);
+                if !yours {
+                    self.answer = words;
+                }
+            }
+            "live.activity" if d["interrupted"] == true => acts.push(Act::Mute),
             "computer.label.updated" => {
                 let label = str_of("label");
+                if self.live && label == "Listening" {
+                    self.buddy.set(State::Listening, "Live", now);
+                    return;
+                }
                 // "Listening" from the brain means it waits for the next request.
                 let label = if label == "Listening" && !self.listening {
                     String::new()
@@ -494,6 +671,10 @@ impl App {
             "stop" => return self.stop(),
             "pause" => return self.pause(now),
             "talk" => return self.talk(!self.listening, now),
+            "live" => return self.go_live(now),
+            "note_add" => acts.push(Act::Notes(vec!["add".into(), "--".into(), arg("app"), arg("text")])),
+            "note_remove" => acts.push(Act::Notes(vec!["remove".into(), "--".into(), arg("app")])),
+            "report" => acts.push(Act::Copy(self.report())),
             "retry" => acts.push(Act::Worker(Cmd::Connect)),
             "answer" => {
                 if let Some(a) = self.buddy.answer(m["yes"] == true, now) {
@@ -508,6 +689,9 @@ impl App {
                     _ => "panel",
                 };
                 acts.push(Act::Open(w));
+                if w == "settings" {
+                    acts.push(Act::Notes(vec!["list".into()]));
+                }
             }
             "set" => {
                 let name = arg("name");
@@ -650,7 +834,8 @@ impl App {
             "settings": s,
             "status": word, "tone": tone,
             "problem": if self.brain == "failed" { self.problem.as_str() } else { "" },
-            "active": self.active, "listening": self.listening, "paused": self.paused,
+            "active": self.active, "listening": self.listening, "paused": self.paused, "live": self.live,
+            "notes": self.notes, "notes_error": self.notes_error, "mcp": self.mcp,
             "note": self.note, "answer": self.answer, "trouble": self.trouble,
             "sending": text::sending(s, self.active),
             "disclosure": text::disclosure(s),
@@ -797,5 +982,57 @@ mod tests {
         );
         assert!(matches!(&acts[..], [Act::SaveKey("Gemini", _)]));
         assert!(!a.view(1.0).to_string().contains("AIzaTEST"));
+    }
+
+    #[test]
+    fn another_agent_follows_the_users_rules() {
+        let ask = json!({"request_id": "a1", "op": "run", "text": "open notepad", "mode": "dry-run"});
+        let refused = |acts: &[Act], why: &str| matches!(acts, [Act::Worker(Cmd::Refuse(id, w))] if id == "a1" && w.contains(why));
+        let mut a = app();
+        assert!(refused(&ev(&mut a, "agent.request", ask.clone()), "turned off"));
+        a.settings.agents = true;
+        a.paused = true;
+        assert!(refused(&ev(&mut a, "agent.request", ask.clone()), "paused"));
+        a.paused = false;
+        let acts = ev(&mut a, "agent.request", ask.clone());
+        assert!(
+            matches!(&acts[..], [Act::Hush, Act::Worker(Cmd::Run { agent: Some(x), .. })] if x.dry_run && x.id == "a1")
+        );
+        assert!(refused(&ev(&mut a, "agent.request", ask), "busy"));
+        assert!(!ev(&mut a, "agent.request", json!({"request_id": "a2", "op": "stop"})).is_empty());
+    }
+
+    #[test]
+    fn live_needs_the_switch_and_closes_the_microphone_however_it_ends() {
+        let mut a = app();
+        assert!(matches!(&a.go_live(1.0)[..], [Act::Open("panel")]) && !a.live);
+        a.settings.live = true;
+        a.keys = vec!["Gemini"];
+        a.settings.accepted = Some(vec!["Google".into()]);
+        let on = a.go_live(1.0);
+        assert!(a.live && matches!(&on[..], [_, Act::Worker(Cmd::Live(true, _)), Act::Talk(true)]));
+        assert!(a.talk(true, 1.0).is_empty(), "the talk keys do nothing meanwhile");
+        let closes = |acts: Vec<Act>| acts.iter().any(|a| matches!(a, Act::Talk(false)));
+        assert!(closes(a.worker(Out::Ended(None), 2.0)) && !a.live);
+        a.go_live(3.0);
+        assert!(closes(a.stop()) && !a.live);
+        a.go_live(4.0);
+        assert!(closes(a.go_live(5.0)) && !a.live);
+    }
+
+    #[test]
+    fn a_report_holds_no_request_and_no_quoted_text() {
+        let mut a = app();
+        ev(
+            &mut a,
+            "task.updated",
+            json!({"task_id": 1, "title": "write to Priya", "state": "active", "notes": ["seen: secret plan"]}),
+        );
+        a.trouble = "\u{201c}write to Priya\u{201d} did not run: no app by that name".into();
+        let r = a.report();
+        assert!(
+            r.contains("did not run") && !r.contains("Priya") && !r.contains("secret"),
+            "{r}"
+        );
     }
 }

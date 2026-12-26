@@ -18,7 +18,7 @@ use crate::owner;
 use crate::plan::{self, Mapping, PlannedEvent};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
-use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent, UserEventKind};
+use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, Tolerance, UserEvent, UserEventKind};
 use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
@@ -31,6 +31,10 @@ pub struct ClientConfig {
     /// Background without Private mode: `open "Name"` moves the session to
     /// that app. One app at a time is seen and acted in, as before.
     pub follow: bool,
+    /// Extra capabilities the app itself has (other agents, Live).
+    pub extra: Vec<&'static str>,
+    /// Pointer motion that counts as a takeover (Drive and dry-run).
+    pub tolerance: Tolerance,
     pub confirm: ConfirmPolicy,
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
@@ -49,6 +53,8 @@ impl ClientConfig {
             scope: CaptureScope::FullScreen { display: 1 },
             drive_consent: false,
             follow: false,
+            extra: Vec::new(),
+            tolerance: Tolerance::default(),
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
@@ -250,6 +256,8 @@ impl<T: Transport> Client<T> {
         if can_open {
             capabilities.push(CAN_OPEN.to_string());
         }
+        capabilities.extend(self.cfg.extra.iter().map(|c| c.to_string()));
+        self.arbiter.tolerance = self.cfg.tolerance;
         if self.cfg.follow {
             capabilities.push(FOLLOW.to_string());
         }
@@ -379,6 +387,7 @@ impl<T: Transport> Client<T> {
                 kind: UserEventKind::KeyDown { escape: true },
                 tag: 0,
                 t: f64::MAX / 4.0 + t,
+                at: None,
             })?;
         }
         if !self.stopped {
@@ -1034,7 +1043,13 @@ impl<T: Transport> Client<T> {
             after_cmd: self.results.last().map(|r| r.cmd_id.clone()),
         });
         let [x, y] = now.pointer;
-        self.send_focus(self.b.input.held(), Point { x, y }, now.front, focus)
+        // The whole screen is shared: the front app's name says nothing more.
+        // The brain picks the user's own notes for that app with it.
+        let front = match &self.cfg.scope {
+            CaptureScope::FullScreen { .. } => now.front_name,
+            scope => privacy::frontmost_for_wire(now.front, scope),
+        };
+        self.send_focus(self.b.input.held(), Point { x, y }, front, focus)
     }
 
     /// `client.state` with the pointer and held keys. `frontmost` is the
@@ -1045,19 +1060,24 @@ impl<T: Transport> Client<T> {
         pointer: Point,
         frontmost: Option<TargetBinding>,
     ) -> Result<(), String> {
-        self.send_focus(held, pointer, frontmost, None)
+        self.send_focus(
+            held,
+            pointer,
+            privacy::frontmost_for_wire(frontmost, &self.cfg.scope),
+            None,
+        )
     }
 
     fn send_focus(
         &mut self,
         held: Vec<String>,
         pointer: Point,
-        frontmost: Option<TargetBinding>,
+        frontmost_app: Option<String>,
         ax_focus: Option<brain::AxFocus>,
     ) -> Result<(), String> {
         let state = ClientState {
             held,
-            frontmost_app: privacy::frontmost_for_wire(frontmost, &self.cfg.scope),
+            frontmost_app,
             pointer,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
             ax_focus,

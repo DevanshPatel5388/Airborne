@@ -94,6 +94,8 @@ pub struct Opened {
 pub struct AppState {
     /// The front app instance.
     pub front: Option<TargetBinding>,
+    /// Its name; None for a bank or password app.
+    pub front_name: Option<String>,
     pub pointer: [f64; 2],
     /// Name of the text field typing goes to. None: something else has
     /// focus, a password field does, or it cannot be read (the gate asks).

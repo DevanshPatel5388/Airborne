@@ -17,7 +17,9 @@ fn main() {
             ("settings", "safety"),
             ("settings", "shortcuts"),
             ("settings", "privacy"),
+            ("settings", "agents"),
             ("settings", "about"),
+            ("panel", "live"),
             ("history", ""),
             ("setup", "agent"),
             ("setup", "share"),
@@ -42,6 +44,15 @@ fn main() {
             }
             a.settings.speech = "gemini".into();
             a.settings.mode = "background".into();
+            a.settings.live = step == "live" || step == "voice";
+            a.settings.agents = step == "agents";
+            a.live = step == "live";
+            a.notes = [(
+                "outlook".to_string(),
+                vec!["Sign emails with \u{201c}Best, Devansh\u{201d}".to_string()],
+            )]
+            .into();
+            a.mcp = "{\n  \"mcpServers\": { \"airborne\": { \"command\": \"C:\\\\...\\\\python.exe\" } }\n}".into();
             a.settings.onboarding_step = step.into();
             let ev = |a: &mut App, k: &str, d: serde_json::Value| {
                 a.worker(Out::Event(json!({"type": k, "data": d}).to_string()), 10.0);

@@ -23,6 +23,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
+from .agents import NOT_READY, Agents, door
 from .dispatch import DryRunOnly, MissingKey
 from .session import Session
 
@@ -104,6 +105,7 @@ class Hub:
         self.task_ids = functools.partial(next, itertools.count(_task_id_start()))
         self._nonces = set()  # owner nonces already used: a proof is good once
         self._control_tasks: set[asyncio.Task] = set()  # control requests in flight
+        self.agents = Agents()
 
     @property
     def owner_only(self) -> bool:
@@ -131,6 +133,7 @@ class Hub:
             await ws.close(1008, "expected /v1/session")
             return
         s = Session(self.cfg, ws, task_ids=self.task_ids)
+        s.on_agent_reply = self.agents.reply
         try:
             async with asyncio.timeout(10):
                 raw = await ws.recv()
@@ -180,6 +183,8 @@ class Hub:
             pass
         finally:
             self.sessions.discard(s)
+            if s.owner and door(s) == "on":
+                self.agents.keep(s)
             await s.close()
 
     async def control(self, reader, writer, *, token=None):
@@ -195,12 +200,16 @@ class Hub:
                     presented = req.pop("token", None) if isinstance(req, dict) else None
                     if not isinstance(presented, str) or not hmac.compare_digest(presented, token):
                         raise ValueError("unauthorized")
+                if not self.sessions and self.owner_only and sys.platform == "win32":
+                    # The Windows app connects for its own tasks only.
+                    raise ValueError(NOT_READY)
                 if not self.sessions:
                     result = {"offline": True}
                 elif len(self.sessions) > 1:
                     raise ValueError("connect only one app for MCP control")
                 else:
-                    result = {"value": await next(iter(self.sessions)).call(**req)}
+                    s = next(iter(self.sessions))
+                    result = {"value": await (self.agents.call(s, **req) if door(s) else s.call(**req))}
             except ValueError as exc:
                 result = {"error": str(exc)}
             except Exception:

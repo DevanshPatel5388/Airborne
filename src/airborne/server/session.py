@@ -367,6 +367,7 @@ class Session:
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
         self.elements = ElementStore()  # accessibility element tables (ax.elements)
+        self.on_agent_reply = lambda d: None  # the hub: an answer to `agent.request`
         self.focus_lag = 1.2  # dispatch.FOCUS_REPORT_LAG_S; shorter after an `open` the client followed
         # Acting modes: earlier tasks and how they ended, oldest first, so
         # "make it bigger" or "go back to the game" means something. Part of
@@ -889,6 +890,10 @@ class Session:
                 # session open so it can retry. Direct callers (bench) still get it.
                 with suppress(LiveStartError):
                     await self.live_start(d.get("provider"), speak=d.get("speak") is True)
+            case "agent.reply":
+                if "agents" not in self.capabilities:
+                    raise ValueError("not a client for other agents")
+                self.on_agent_reply(d)
             case "live.stop":
                 await self.live_stop()
             case "ax.result":

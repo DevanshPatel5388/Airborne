@@ -385,6 +385,7 @@ pub enum ClientEvent {
     RoutinesSet(RoutinesSet),
     AnswerInsert(AnswerInsert),
     DrawEvent(DrawEvent),
+    AgentReply(AgentReply),
 }
 
 /// One received text frame: the envelope's fields and the decoded event.
@@ -423,6 +424,7 @@ impl ClientEvent {
             ev::ROUTINES_SET => ClientEvent::RoutinesSet(d(kind, data)?),
             ev::ANSWER_INSERT => ClientEvent::AnswerInsert(d(kind, data)?),
             ev::DRAW_EVENT => ClientEvent::DrawEvent(d(kind, data)?),
+            ev::AGENT_REPLY => ClientEvent::AgentReply(d(kind, data)?),
             other if BRAIN_TO_CLIENT.contains(&other) => return Err(format!("{other} goes brain to client")),
             other => return Err(format!("unknown event {other}")),
         })
@@ -450,6 +452,7 @@ impl ClientEvent {
             ClientEvent::RoutinesSet(_) => ev::ROUTINES_SET,
             ClientEvent::AnswerInsert(_) => ev::ANSWER_INSERT,
             ClientEvent::DrawEvent(_) => ev::DRAW_EVENT,
+            ClientEvent::AgentReply(_) => ev::AGENT_REPLY,
         }
     }
 }
@@ -593,6 +596,28 @@ pub struct LiveActivity {
     pub active: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<bool>,
+}
+
+/// Another agent asks the client for a task, or to stop.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRequest {
+    pub request_id: String,
+    pub op: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Mode>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentReply {
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// One brain envelope as JSON text: brain frames always carry id, session and ts.

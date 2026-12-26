@@ -2,7 +2,8 @@ name: windows-app
 # The Windows app on a real Windows desktop, with pictures of every window.
 on:
   push:
-    branches: [windows-app]
+    branches: [windows-app, main]
+    tags: ["windows-*"]
     paths: ["clients/**", "src/**", ".github/workflows/windows-app.yml"]
   workflow_dispatch:
 permissions:
@@ -119,3 +120,28 @@ jobs:
           path: clients/windows/packaging/out/Airborne-*-x64.msi
           if-no-files-found: error
           retention-days: 90
+
+  # A tag windows-*: the same installer, tested above, as a download anyone
+  # can open. Not signed, so it is marked as a pre-release.
+  release:
+    name: release
+    if: startsWith(github.ref, 'refs/tags/windows-')
+    needs: [app, installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Release with the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name Airborne-installer --dir out
+          cd out
+          sha256sum *.msi > SHA256SUMS.txt
+          gh release create "$TAG" *.msi SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "Airborne for Windows ($TAG)" --notes-file ../docs/release-notes/windows.md

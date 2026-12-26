@@ -15,7 +15,8 @@ use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
+    RegSetKeyValueW,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, HICON, LR_DEFAULTCOLOR, SW_SHOWNORMAL};
@@ -238,4 +239,35 @@ pub fn key_works(p: &Provider, key: &str) -> Result<bool, String> {
         Ok(n) => Err(format!("{} answered {n}", p.name)),
         Err(e) => Err(format!("could not reach {}: {}", p.name, e.message())),
     }
+}
+
+/// "Windows 11 24H2 (26100)", from the registry.
+pub fn windows_version() -> String {
+    let read = |name: &str| {
+        let mut buf = [0u16; 128];
+        let mut n = size_of_val(&buf) as u32;
+        // SAFETY: the buffer and its size in bytes match; only text is asked for.
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+                &HSTRING::from(name),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut n),
+            )
+        };
+        r.is_ok().then(|| {
+            let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+            String::from_utf16_lossy(&buf[..end])
+        })
+    };
+    let build = read("CurrentBuildNumber").unwrap_or_default();
+    // The product name still says 10 on Windows 11.
+    let name = match build.parse::<u32>() {
+        Ok(22000..) => "Windows 11",
+        _ => "Windows 10",
+    };
+    format!("{name} {} ({build})", read("DisplayVersion").unwrap_or_default())
 }

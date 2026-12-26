@@ -342,6 +342,7 @@ fn escape_twice_nacks_and_stops_every_later_command() {
         kind: UserEventKind::KeyDown { escape: true },
         tag: 0,
         t,
+        at: None,
     };
     assert_eq!(c.on_user_event(esc(1.0)).unwrap(), Decision::Ignore);
     assert_eq!(c.on_user_event(esc(1.4)).unwrap(), Decision::KillAll);
@@ -608,6 +609,7 @@ const CLICK: UserEvent = UserEvent {
     kind: UserEventKind::MouseDown,
     tag: 0,
     t: 1.0,
+    at: None,
 };
 
 fn esc(t: f64) -> UserEvent {
@@ -615,6 +617,7 @@ fn esc(t: f64) -> UserEvent {
         kind: UserEventKind::KeyDown { escape: true },
         tag: 0,
         t,
+        at: None,
     }
 }
 
@@ -1210,6 +1213,7 @@ fn stop_while_an_app_starts_ends_the_wait() {
 fn a_focused_field_is_reported_after_each_picture_and_never_in_dry_run() {
     let state = AppState {
         front: Some(OTHER),
+        front_name: None,
         pointer: [5.0, 6.0],
         field: Some("Text editor".into()),
     };

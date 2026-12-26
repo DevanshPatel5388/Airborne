@@ -64,7 +64,11 @@ pub fn disclosure(s: &Settings) -> String {
         "Airborne reads your screen and the text of the app you are using on this PC only, while a task runs."
             .to_string()
     } else {
-        let voice = if s.speech == "off" { "" } else { ", your voice" };
+        let voice = if s.speech == "off" && !s.live {
+            ""
+        } else {
+            ", your voice"
+        };
         format!(
             "Airborne sends your screen{voice} and the text of the app you are using to {}, while a task runs. \
              Passwords, card numbers, codes and bank windows it recognizes are blacked out first.",
@@ -73,6 +77,14 @@ pub fn disclosure(s: &Settings) -> String {
     };
     if r.iter().any(|c| c == "Google") {
         out.push_str(" On its free plan Google may use what it receives to improve its products.");
+    }
+    if s.live {
+        out.push_str(" While Live is on, your microphone stays open and goes to Google until you turn Live off.");
+    }
+    if s.agents {
+        out.push_str(
+            " Other agents on this PC may start tasks and read what those tasks report. They never get your screen.",
+        );
     }
     if s.memory {
         out.push_str(
@@ -88,7 +100,7 @@ pub fn sending(s: &Settings, active: bool) -> String {
     let what = match (s.private, s.private_app.as_str()) {
         (true, "") => return "Private mode: pick an app to share in Settings".into(),
         (true, app) => format!("only {app}"),
-        (false, _) if s.speech == "off" => "your screen and app text".into(),
+        (false, _) if s.speech == "off" && !s.live => "your screen and app text".into(),
         (false, _) => "your screen, voice and app text".into(),
     };
     match (r.is_empty(), active) {

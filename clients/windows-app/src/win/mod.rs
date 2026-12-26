@@ -5,6 +5,7 @@
 mod host;
 mod mic;
 mod overlay;
+mod player;
 mod sys;
 mod web;
 
@@ -212,6 +213,8 @@ const OPEN: i32 = 2;
 const PAUSE: i32 = 3;
 const STOP: i32 = 4;
 
+/// What the brain said about the notes; None: it did not answer.
+type Notes = Option<Value>;
 /// A key check that finished: the provider and what to say.
 type Checked = (&'static str, String);
 
@@ -222,6 +225,7 @@ struct Shell {
     from_worker: Receiver<Out>,
     stops: Arc<AtomicU64>,
     checks: (Sender<Checked>, Receiver<Checked>),
+    notes: (Sender<Notes>, Receiver<Notes>),
     front: Arc<AtomicIsize>,
     env: Option<web::Env>,
     webs: Vec<Web>,
@@ -231,6 +235,7 @@ struct Shell {
     fonts: Option<Fonts>,
     icon: HICON,
     voice: sys::Voice,
+    player: player::Player,
     mic: Option<mic::Mic>,
     /// The level bar in Settings, until then.
     trying: Option<Instant>,
@@ -342,6 +347,8 @@ fn run() -> Result<(), String> {
     let mut app = App::load(Store { dir: Some(dir.clone()) }, buddy);
     app.dark = sys::dark();
     app.keys = stored_keys();
+    app.mcp = host::mcp_entry();
+    app.system = sys::windows_version();
     let front = Arc::new(AtomicIsize::new(0));
     let stops = Arc::new(AtomicU64::new(0));
     let (to_worker, cmds) = channel();
@@ -369,6 +376,7 @@ fn run() -> Result<(), String> {
         from_worker,
         stops,
         checks: channel(),
+        notes: channel(),
         front,
         env: None,
         webs: Vec::new(),
@@ -380,6 +388,7 @@ fn run() -> Result<(), String> {
             .ok(),
         icon,
         voice: sys::Voice::new(),
+        player: player::Player::new(),
         mic: None,
         trying: None,
         talk_held: false,
@@ -463,6 +472,10 @@ impl Shell {
                 if self.app.settings.onboarded && self.app.settings.provider().name == name {
                     self.send(Cmd::Connect);
                 }
+                self.dirty = true;
+            }
+            while let Ok(v) = self.notes.1.try_recv() {
+                self.app.got_notes(v);
                 self.dirty = true;
             }
             self.push(false);
@@ -570,6 +583,7 @@ impl Shell {
         // "Settings, on this page".
         if let (Some(pane), Some(Act::Open("settings"))) = (m["pane"].as_str(), acts.first()) {
             let _ = self.open("settings", &json!({ "pane": pane }));
+            self.ask_notes(vec!["list".into()]);
             return;
         }
         let look = m["name"] == "glass";
@@ -606,8 +620,10 @@ impl Shell {
                     if matches!(c, Cmd::Stop) {
                         self.stops.fetch_add(1, Ordering::SeqCst);
                     }
-                    if matches!(c, Cmd::Run { .. } | Cmd::TalkStart { .. } | Cmd::Insert(_))
-                        && self.app.settings.mode == "drive"
+                    if matches!(
+                        c,
+                        Cmd::Run { .. } | Cmd::TalkStart { .. } | Cmd::Live(true, _) | Cmd::Insert(_)
+                    ) && self.app.settings.mode == "drive"
                     {
                         self.give_back_focus();
                     }
@@ -631,6 +647,9 @@ impl Shell {
                 Act::Copy(t) => sys::copy(self.main, &t),
                 Act::Speak(t) => self.voice.say(&t, self.app.settings.speak_rate),
                 Act::Hush => self.voice.hush(),
+                Act::Play(pcm) => self.player.say(pcm),
+                Act::Mute => self.player.mute(),
+                Act::Notes(args) => self.ask_notes(args),
                 Act::SaveKey(name, value) => self.save_key(name, value),
                 Act::DeleteKey(name) => {
                     if let Some(k) = text::provider(name).key {
@@ -647,7 +666,11 @@ impl Shell {
                 Act::Talk(true) => {
                     self.trying = None;
                     let to = self.to_worker.clone();
-                    self.mic = Some(mic::Mic::start(&self.app.settings.microphone, move |pcm| {
+                    let speaking = self.player.speaking.clone();
+                    self.mic = Some(mic::Mic::start(&self.app.settings.microphone, move |mut pcm| {
+                        if speaking.load(Ordering::SeqCst) {
+                            pcm.fill(0); // its own voice from the speakers
+                        }
                         let _ = to.send(Cmd::Audio(pcm));
                     }));
                 }
@@ -665,6 +688,18 @@ impl Shell {
             }
         }
         self.pace();
+    }
+
+    /// On its own thread: the brain's Python takes a moment to start.
+    fn ask_notes(&self, args: Vec<String>) {
+        let (tell, main) = (self.notes.0.clone(), self.main.0 as isize);
+        std::thread::spawn(move || {
+            let _ = tell.send(host::notes(&args));
+            // SAFETY: a posted message.
+            unsafe {
+                let _ = PostMessageW(Some(probe::hwnd(main)), WM_WAKE, WPARAM(0), LPARAM(0));
+            }
+        });
     }
 
     fn save_key(&mut self, name: &'static str, value: String) {
@@ -912,7 +947,7 @@ impl Shell {
         for (_, w) in probe::windows() {
             if w.on_screen
                 && w.owner.pid != std::process::id()
-                && let Some(n) = host::app_name(w.owner.pid)
+                && let Some(n) = probe::app_name(w.owner.pid)
                 && !apps.contains(&n)
             {
                 apps.push(n);

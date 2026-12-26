@@ -14,6 +14,7 @@
 //! password field.
 
 use airborne_client_core::backend::{Accessibility, AppState, AxAction};
+use airborne_client_core::hide;
 use airborne_client_core::privacy::{AxNode, TargetBinding};
 use airborne_client_core::protocol::AxElement;
 use windows::Win32::Foundation::POINT;
@@ -229,8 +230,11 @@ impl Accessibility for WinAx {
         };
         let (pid, _) = probe::owner_of(h);
         let front = probe::start_time(pid).map(|start_time| TargetBinding { pid, start_time });
+        let title = probe::title(h.0 as isize);
+        let safe = !hide::protected(&title, &probe::image_path(pid).unwrap_or_default(), "");
         Some(AppState {
             front,
+            front_name: probe::app_name(pid).filter(|_| safe),
             pointer: [p.x as f64, p.y as f64],
             field: self.field(target, front),
         })

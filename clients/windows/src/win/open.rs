@@ -261,9 +261,10 @@ pub fn open(name: &str, mode: Mode) -> Result<Result<Opened, Pending>, String> {
         Owner::App(_) => {
             if let Some((h, app)) = window_of(&owner, &[]) {
                 show(h, mode);
+                let name = probe::app_name(app.pid).unwrap_or(label);
                 return Ok(Ok(Opened {
                     app: Some(app),
-                    ..plan(kind, label)
+                    ..plan(kind, name)
                 }));
             }
         }
@@ -310,7 +311,7 @@ pub fn poll(p: &mut Pending) -> Option<Result<Opened, String>> {
         show(h, p.mode);
         return Some(Ok(Opened {
             kind: p.kind,
-            name: p.name.clone(),
+            name: probe::app_name(app.pid).unwrap_or(p.name.clone()),
             app: Some(app),
         }));
     }

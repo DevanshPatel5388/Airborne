@@ -14,6 +14,7 @@ use airborne_client_core::protocol::DisplayInfo;
 use airborne_client_core::session::UserMonitor;
 use airborne_client_core::transport::loopback_addr;
 use airborne_windows::brain::{self, StartedBrain};
+use airborne_windows::win::probe::app_name;
 use airborne_windows::win::{self as real, probe};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -36,23 +37,40 @@ impl WinHost {
 
 const NO_PYTHON: &str = "The brain's Python is missing. In the Airborne folder run scripts\\windows-start.ps1 once; it installs what is needed.";
 
-pub fn app_name(pid: u32) -> Option<String> {
-    let path = probe::image_path(pid)?;
-    let file = path.rsplit('\\').next()?;
-    Some(
-        file.strip_suffix(".exe")
-            .or(file.strip_suffix(".EXE"))
-            .unwrap_or(file)
-            .to_string(),
-    )
+/// The Python that runs the brain: the installed one, else a checkout's.
+pub fn python() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    brain::bundled_python(&exe).or_else(|| brain::checkout_python(&exe))
+}
+
+/// `airborne notes --json ARGS`: what it answered (its last line of JSON).
+pub fn notes(args: &[String]) -> Option<serde_json::Value> {
+    let out = std::process::Command::new(python()?)
+        .args(["-I", "-B", "-m", "airborne.cli", "notes", "--json"])
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let last = text.lines().rev().find(|l| l.starts_with('{'))?;
+    serde_json::from_str(last).ok()
+}
+
+/// The entry an MCP client's settings file needs to reach this app.
+pub fn mcp_entry() -> String {
+    let python = python().map(|p| p.display().to_string()).unwrap_or("python".into());
+    let entry = serde_json::json!({ "mcpServers": { "airborne": {
+        "command": python,
+        "args": ["-I", "-B", "-m", "airborne.cli", "mcp"],
+        "env": { "AIRBORNE_MCP_APP_ONLY": "1" },
+    }}});
+    serde_json::to_string_pretty(&entry).unwrap_or_default()
 }
 
 impl Host for WinHost {
     fn start_brain(&mut self, s: &Settings) -> Result<Brain, String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let python = brain::bundled_python(&exe)
-            .or_else(|| brain::checkout_python(&exe))
-            .ok_or(NO_PYTHON)?;
+        let python = python().ok_or(NO_PYTHON)?;
         let asked = loopback_addr(DEFAULT_BRAIN_URL)?;
         // Always our own brain, on the next port when one is taken.
         let mut addr = None;
@@ -80,11 +98,15 @@ impl Host for WinHost {
                     "off"
                 },
             )
-            .env("AIRBORNE_STT_LANGUAGE", &s.language);
+            .env("AIRBORNE_STT_LANGUAGE", &s.language)
+            .env_remove("AIRBORNE_LIVE_PROVIDER");
+        if s.live {
+            cmd.env("AIRBORNE_LIVE_PROVIDER", "gemini-live:gemini-live-1");
+        }
         // Only the keys this choice needs, only in that process.
         for p in &text::PROVIDERS {
             let Some(name) = p.key else { continue };
-            let used = p.name == s.provider().name || (p.name == "Gemini" && s.speech == "gemini");
+            let used = p.name == s.provider().name || (p.name == "Gemini" && (s.speech == "gemini" || s.live));
             match sys::read_key(name).filter(|_| used) {
                 Some(key) => cmd.env(name, key),
                 None => cmd.env_remove(name),

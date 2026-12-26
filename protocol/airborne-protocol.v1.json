@@ -73,10 +73,10 @@
         "type": {"enum": [
           "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
-          "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
+          "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set", "agent.reply",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query"
+          "live.state", "live.transcript", "live.activity", "ax.query", "agent.request"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -114,6 +114,8 @@
         {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
         {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
         {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
+        {"if": {"properties": {"type": {"const": "agent.reply"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AgentReply"}}}},
+        {"if": {"properties": {"type": {"const": "agent.request"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AgentRequest"}}}},
         {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
       ]
     },
@@ -528,6 +530,29 @@
       "type": "object", "required": ["who", "active"], "additionalProperties": false,
       "properties": {"who": {"enum": ["user", "agent"]}, "active": {"type": "boolean"}, "interrupted": {"type": "boolean"}},
       "examples": [{"who": "agent", "active": false, "interrupted": true}]
+    },
+    "AgentRequest": {
+      "x-events": ["agent.request"], "x-direction": "brain-to-client",
+      "description": "Another agent (an MCP client) asks for something. Only sent to a client whose session.create capabilities include agents: it starts the task itself, under the user's own mode, model and privacy choices, or refuses, and answers a run with agent.reply. dry-run: only plan it.",
+      "type": "object", "required": ["request_id", "op"], "additionalProperties": false,
+      "properties": {
+        "request_id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "op": {"enum": ["run", "stop"]},
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "mode": {"enum": ["dry-run"]}
+      },
+      "examples": [{"request_id": "a1", "op": "run", "text": "open notepad"}, {"request_id": "a2", "op": "stop"}]
+    },
+    "AgentReply": {
+      "x-events": ["agent.reply"], "x-direction": "client-to-brain",
+      "description": "The answer to agent.request run: the task that started, or why none did. May come on a newer session than the request.",
+      "type": "object", "required": ["request_id"], "additionalProperties": false,
+      "properties": {
+        "request_id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "task_id": {"type": "integer", "minimum": 0},
+        "error": {"type": "string", "maxLength": 500}
+      },
+      "examples": [{"request_id": "a1", "task_id": 7}, {"request_id": "a1", "error": "Airborne is paused"}]
     },
     "AXQuery": {
       "x-events": ["ax.query"], "x-direction": "brain-to-client", "x-swift": "AXQuery",

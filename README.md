@@ -346,6 +346,8 @@ cd app && ./scripts/test.sh                # use this rather than plain `swift t
 
 ## Use it from other agents (MCP)
 
+**The Windows app:** turn on Settings > Agents and paste the entry it shows into your client. What each tool does there, what the user keeps, and where to change it: [docs/MCP.md](docs/MCP.md). The rest of this section is for the command line and the macOS app.
+
 `airborne mcp` serves MCP over stdio. For HTTP, set `AIRBORNE_MCP_TOKEN` to a random secret generated with `openssl rand -hex 32`, start `airborne mcp --http 127.0.0.1:8766`, and send `Authorization: Bearer <token>` on every request to `http://127.0.0.1:8766/mcp`. Put your provider keys in the environment the server starts in. If a client cannot find `airborne`, use the full path from `command -v airborne`.
 
 Claude Code:

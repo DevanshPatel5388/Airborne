@@ -119,6 +119,14 @@ pub fn class_name(h: HWND) -> String {
 
 /// A window's title (only read to list the windows `--private NAME`
 /// considered when none matched).
+/// "chrome" for chrome.exe: how an app is named everywhere.
+pub fn app_name(pid: u32) -> Option<String> {
+    let path = image_path(pid)?;
+    let file = path.rsplit('\\').next()?;
+    let stem = file.strip_suffix(".exe").or(file.strip_suffix(".EXE"));
+    Some(stem.unwrap_or(file).to_string())
+}
+
 pub fn title(raw: isize) -> String {
     let mut buf = [0u16; 256];
     // SAFETY: buf is a valid out buffer; a stale handle yields 0 characters.

@@ -120,6 +120,15 @@ pub struct Settings {
     pub speak_replies: bool,
     /// 0 to 1.
     pub speak_rate: f64,
+    /// Live mode may be turned on from the panel: it streams the microphone
+    /// and the screen to Google while it is on.
+    pub live: bool,
+    /// Programs on this PC may give Airborne tasks (MCP).
+    pub agents: bool,
+    /// Show what Guide draws on the screen.
+    pub drawings: bool,
+    /// sensitive | standard | assistive
+    pub pointer_tolerance: String,
     pub memory: bool,
     pub start_at_login: bool,
     pub talk: Shortcut,
@@ -151,6 +160,10 @@ impl Default for Settings {
             microphone: String::new(),
             speak_replies: false,
             speak_rate: 0.5,
+            live: false,
+            agents: false,
+            drawings: true,
+            pointer_tolerance: "standard".into(),
             memory: false,
             start_at_login: false,
             talk: Shortcut::new(0x20, true, false, false),
@@ -173,7 +186,8 @@ impl Settings {
     }
     /// Everything that reaches the brain only when it starts.
     pub fn brain_key(&self) -> (String, String, String) {
-        (self.spec(), self.speech.clone(), self.language.clone())
+        let speech = format!("{} live={}", self.speech, self.live);
+        (self.spec(), speech, self.language.clone())
     }
     /// Change one setting from a window. Unknown names and wrong types change
     /// nothing; `accepted` and `onboarded` are never set this way.
@@ -220,7 +234,7 @@ impl Settings {
     /// Who gets the screen, voice or text with these settings.
     pub fn recipients(&self) -> Vec<String> {
         let mut out: Vec<String> = recipient(&self.spec(), &env_base_url).into_iter().collect();
-        if self.speech == "gemini" && !out.iter().any(|r| r == "Google") {
+        if (self.speech == "gemini" || self.live) && !out.iter().any(|r| r == "Google") {
             out.push("Google".into());
         }
         out

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use airborne_app::data::Settings;
-use airborne_app::worker::{Brain, Cmd, Host, Out, Worker};
+use airborne_app::worker::{Asked, Brain, Cmd, Host, Out, Worker};
 use airborne_client_core::backend::{Backends, OpenKind, Opened};
 use airborne_client_core::fakes;
 use airborne_client_core::privacy::TargetBinding;
@@ -34,6 +34,8 @@ impl Drop for Kill {
 struct Fake {
     python: String,
     provider: &'static str,
+    /// Where the brain says how MCP clients reach it.
+    control: std::path::PathBuf,
     /// What the scripted model writes, one reply per turn.
     script: Option<std::path::PathBuf>,
     /// Backends handed out, and grabs made through them.
@@ -51,6 +53,8 @@ impl Host for Fake {
             .arg(root.join("clients/scripts/fake_brain.py"))
             .args(["--provider", self.provider, "--data-dir"])
             .arg(std::env::temp_dir().join(format!("airborne-worker-{}", std::process::id())))
+            .arg("--control")
+            .arg(&self.control)
             .env("AIRBORNE_OWNER_TOKEN", &token)
             .env("PYTHONPATH", root.join("src"))
             .envs(self.script.iter().map(|p| ("AIRBORNE_FAKE_SCRIPT_FILE", p)))
@@ -112,6 +116,7 @@ impl Host for Fake {
             *h.apps.borrow_mut() = Some(apps);
             *h.state.borrow_mut() = Some(airborne_client_core::backend::AppState {
                 front: None,
+                front_name: None,
                 pointer: [1.0, 1.0],
                 field: Some("Text editor".into()),
             });
@@ -131,6 +136,7 @@ impl Host for Fake {
                     kind: UserEventKind::KeyDown { escape: true },
                     tag: 0,
                     t: 100.0 + i as f64 * 0.1,
+                    at: None,
                 })
                 .collect()
         }))
@@ -146,6 +152,7 @@ struct Rig {
     grabs: Arc<AtomicU64>,
     esc: Arc<AtomicU64>,
     stops: Arc<AtomicU64>,
+    control: std::path::PathBuf,
 }
 
 fn rig(provider: &'static str, change: impl FnOnce(&mut Settings)) -> Option<Rig> {
@@ -171,11 +178,16 @@ fn scripted(provider: &'static str, script: Option<&str>, change: impl FnOnce(&m
         std::fs::write(&p, text).unwrap();
         p
     });
+    static RIGS: AtomicU64 = AtomicU64::new(0);
+    let n = RIGS.fetch_add(1, Ordering::SeqCst);
+    let control = std::env::temp_dir().join(format!("airborne-control-{}-{n}.json", std::process::id()));
+    let door = control.clone();
     let (g, e, st) = (grabs.clone(), esc.clone(), stops.clone());
     std::thread::spawn(move || {
         let host = Fake {
             python,
             provider,
+            control: door,
             script,
             made: Arc::default(),
             grabs: g,
@@ -190,12 +202,36 @@ fn scripted(provider: &'static str, script: Option<&str>, change: impl FnOnce(&m
         grabs,
         esc,
         stops,
+        control,
     })
 }
 
+/// What `airborne mcp` sends for a tool call, and the answer.
+fn mcp(control: &Path, mut req: serde_json::Value) -> serde_json::Value {
+    let end: serde_json::Value = serde_json::from_slice(&std::fs::read(control).unwrap()).unwrap();
+    req["token"] = end["token"].clone();
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", end["port"].as_u64().unwrap() as u16)).unwrap();
+    std::io::Write::write_all(&mut s, format!("{req}\n").as_bytes()).unwrap();
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
 impl Rig {
+    fn mcp(&self, req: serde_json::Value) -> serde_json::Value {
+        mcp(&self.control, req)
+    }
+    fn next(&self, what: impl Fn(&Out) -> bool) -> Out {
+        loop {
+            let o = self.rx.recv_timeout(Duration::from_secs(40)).expect("it never came");
+            if what(&o) {
+                return o;
+            }
+        }
+    }
     fn run(&self, text: &str) {
         let _ = self.tx.send(Cmd::Run {
+            agent: None,
             text: text.into(),
             memory: String::new(),
         });
@@ -391,4 +427,105 @@ fn an_app_that_is_not_there_is_said_to_be_missing() {
         all.iter().any(|o| matches!(o, Out::Failed(_))),
         "its step is not shown as done"
     );
+}
+
+fn is(o: &Out, kind: &str) -> bool {
+    matches!(o, Out::Event(e) if serde_json::from_str::<serde_json::Value>(e).unwrap()["type"] == kind)
+}
+
+#[test]
+fn live_listens_until_it_is_ended_and_acts_on_what_it_hears() {
+    let _one = ACTING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(r) = rig("fake:demo", |s| {
+        s.live = true;
+        s.accepted = Some(vec!["Google".into()]);
+    }) else {
+        return;
+    };
+    let _ = r.tx.send(Cmd::Live(true, String::new()));
+    let Out::Event(on) = r.next(|o| is(o, "live.state")) else {
+        unreachable!()
+    };
+    assert!(on.contains("true"), "{on}");
+    // Half a second of sound, then quiet: one thing said.
+    let tone: Vec<u8> = (0..960i32)
+        .flat_map(|i| (((i % 60) - 30) as i16 * 400).to_le_bytes())
+        .collect();
+    for i in 0..40 {
+        let _ = r.tx.send(Cmd::Audio(if i < 13 { tone.clone() } else { vec![0; 1920] }));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let Out::Event(heard) = r.next(|o| is(o, "live.transcript")) else {
+        unreachable!()
+    };
+    assert!(heard.contains("utterance 1"), "{heard}");
+    r.next(|o| is(o, "computer.commands") || is(o, "computer.safety.started") || is(o, "say") || is(o, "ax.query"));
+    let _ = r.tx.send(Cmd::Live(false, String::new()));
+    r.next(|o| matches!(o, Out::Ended(None)));
+    let grabs = r.grabs.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(900));
+    assert_eq!(r.grabs.load(Ordering::SeqCst), grabs, "nothing is captured after Live");
+}
+
+#[test]
+fn another_agent_starts_and_follows_a_task_but_never_gets_the_screen() {
+    let _one = ACTING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(r) = rig("fake:demo", |s| s.agents = true) else {
+        return;
+    };
+    let _ = r.tx.send(Cmd::Connect);
+    r.next(|o| matches!(o, Out::Brain("ready", _)));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(r.grabs.load(Ordering::SeqCst), 0, "being reachable shares nothing");
+    let text = |v: &serde_json::Value| v["error"].as_str().unwrap_or("").to_string();
+    for op in ["observe", "act", "decide"] {
+        let no = r.mcp(serde_json::json!({ "op": op, "lines": [], "questions": [] }));
+        assert!(text(&no).contains("does not hand out the screen"), "{no}");
+    }
+    let no = r.mcp(serde_json::json!({ "op": "run_task", "text": "x", "mode": "drive" }));
+    assert!(text(&no).contains("the user picks the mode"), "{no}");
+    let no = r.mcp(serde_json::json!({ "op": "run_task", "text": "x", "provider": "openai:gpt" }));
+    assert!(text(&no).contains("the user picks the model"), "{no}");
+
+    // The app's own window says yes, as model.rs does.
+    let go = |yes: bool| {
+        std::thread::scope(|s| {
+            let door = r.control.clone();
+            let asked = s.spawn(move || mcp(&door, serde_json::json!({ "op": "run_task", "text": "search for Jev" })));
+            let Out::Event(e) = r.next(|o| is(o, "agent.request")) else {
+                unreachable!()
+            };
+            let d = serde_json::from_str::<serde_json::Value>(&e).unwrap()["data"].clone();
+            let id = d["request_id"].as_str().unwrap().to_string();
+            let _ = r.tx.send(if yes {
+                Cmd::Run {
+                    text: d["text"].as_str().unwrap().into(),
+                    memory: String::new(),
+                    agent: Some(Asked { id, dry_run: true }),
+                }
+            } else {
+                Cmd::Refuse(id, "Airborne is paused.".into())
+            });
+            asked.join().unwrap()
+        })
+    };
+    assert_eq!(text(&go(false)), "Airborne is paused.");
+    let started = go(true);
+    let id = started["value"]["task_id"].as_i64().expect("a task id");
+    r.until_end(Some(true));
+    std::thread::sleep(Duration::from_millis(500));
+    let done = r.mcp(serde_json::json!({ "op": "task_status", "id": id }));
+    assert_eq!(done["value"]["state"], "done", "{done}");
+    let all = r.mcp(serde_json::json!({ "op": "tasks" }));
+    assert_eq!(all["value"].as_array().unwrap().len(), 1, "{all}");
+}
+
+#[test]
+fn other_agents_are_refused_until_the_user_allows_them() {
+    let Some(r) = rig("fake:demo", |_| {}) else { return };
+    r.run("search for Jev");
+    r.next(|o| is(o, "computer.commands"));
+    let no = r.mcp(serde_json::json!({ "op": "observe" }));
+    assert!(no["error"].as_str().unwrap_or("").contains("Settings > Agents"), "{no}");
+    r.until_end(Some(true));
 }

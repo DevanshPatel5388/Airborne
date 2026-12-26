@@ -193,6 +193,34 @@ Stop-App
 Folders | ForEach-Object { $_.Quit() }
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 
+Write-Host "`n== Another agent (MCP) and the new settings"
+Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $true; mode = "drive"; drive_consent = $true; agents = $true; live = $false })
+$null = Until "the panel opens" 30 { Seen "Airborne" }
+Start-Sleep 5
+$py = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($App.Id)" | Where-Object { $_.Name -like "python*" })[0].ExecutablePath
+$entry = Join-Path $env:TEMP "airborne-mcp.json"
+@{ mcpServers = @{ airborne = @{ command = $py; args = @("-I", "-B", "-m", "airborne.cli", "mcp"); env = @{ AIRBORNE_MCP_APP_ONLY = "1" } } } } | ConvertTo-Json -Depth 6 | Set-Content $entry -Encoding ascii
+$said = & $py "$PSScriptRoot\mcp_client.py" $entry "open notepad" 2>&1; $code = $LASTEXITCODE
+$said | ForEach-Object { Write-Host "  $_" }
+Check ($code -eq 0) "another agent opened Notepad through Airborne and heard it was done"
+Check ("$said" -match "does not hand out the screen") "it did not get the screen"
+Check ([bool](Note-Window)) "Notepad is open"
+if (-not (Seen "Airborne")) { [W]::Keys(0x11, 0x10, 0x20); Start-Sleep 1 }
+if (Button "Airborne" "Settings") {
+  $null = Until "Settings opens" 15 { Seen "Airborne Settings" }
+  foreach ($p in "Agents", "Privacy", "Voice", "Safety", "About") { $null = Button "Airborne Settings" $p; Start-Sleep -Milliseconds 700; (Shot "15-settings-$p").Dispose() }
+  $null = Button "Airborne Settings" "Copy"; Start-Sleep -Milliseconds 500
+  $clip = [System.Windows.Forms.Clipboard]::GetText()
+  Check ($clip -match "^Airborne report" -and $clip -match "Windows 1[01] .*\(\d+\)") "the report is on the clipboard: $($clip -replace "\s+", " ")"
+}
+Stop-App
+$said = & $py "$PSScriptRoot\mcp_client.py" $entry "open notepad" 2>&1
+Check ("$said" -match "Airborne is not open") "a closed Airborne says so"
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+$n = & $py -I -B -m airborne.cli notes --json add -- notepad "Sign with Best, Sam" | Select-Object -Last 1
+Check ($n -match '"ok": true' -and $n -match "Best, Sam") "the brain keeps a note for one app"
+$null = & $py -I -B -m airborne.cli notes --json remove -- notepad
+
 Write-Host "`n== Guide, a wrong key and a missing microphone"
 Start-Process notepad; Start-Sleep 2
 Start-App (@{ onboarded = $true; accepted = @(); let_model_see = $true; mode = "guide" })

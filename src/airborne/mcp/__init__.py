@@ -79,10 +79,15 @@ class Bridge:
         return reader, writer, token
 
     async def call(self, op, **args):
-        path = socket_path(int(os.getenv("AIRBORNE_PORT", "8765")))
+        asked = os.getenv("AIRBORNE_PORT")
+        path = socket_path(int(asked or "8765"))
         conn = None
         if sys.platform == "win32":
-            conn = await self._open_windows(path)
+            # The app takes the next port when one is in use.
+            for port in [int(asked)] if asked else range(8765, 8785):
+                conn = await self._open_windows(socket_path(port))
+                if conn is not None:
+                    break
         else:
             try:
                 reader, writer = await asyncio.open_unix_connection(path, limit=16 << 20)
@@ -107,6 +112,8 @@ class Bridge:
             if "value" in response:
                 await self.close()
                 return response["value"]
+        if os.getenv("AIRBORNE_MCP_APP_ONLY") == "1":
+            raise ValueError("Airborne is not open. Open it, turn on Settings > Agents, and try again")
         if not self.local:
             self.local = Session(harden(load_config()))
         return await self.local.call(op, **args)

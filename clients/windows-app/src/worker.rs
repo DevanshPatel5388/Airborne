@@ -18,8 +18,8 @@ use airborne_client_core::disclosure;
 use airborne_client_core::fakes;
 use airborne_client_core::lines::{self, Line};
 use airborne_client_core::privacy::{CapturePlan, CaptureScope, TargetBinding, WindowInfo, private_display};
-use airborne_client_core::protocol::{DisplayInfo, Mode, ev};
-use airborne_client_core::safety::ConfirmPolicy;
+use airborne_client_core::protocol::{AGENTS, AGENTS_OFF, DisplayInfo, Mode, ev};
+use airborne_client_core::safety::{ConfirmPolicy, Tolerance};
 use airborne_client_core::session::UserMonitor;
 use airborne_client_core::transport::WsTransport;
 use airborne_client_core::{Client, ClientConfig};
@@ -27,6 +27,14 @@ use serde_json::{Value, json};
 
 use crate::buddy::{Pt, Shape};
 use crate::data::Settings;
+
+/// A request of another agent (`agent.request`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    pub id: String,
+    /// It asked for a plan only.
+    pub dry_run: bool,
+}
 
 pub enum Cmd {
     /// The settings a brain or task started from now on uses.
@@ -36,7 +44,13 @@ pub enum Cmd {
     Run {
         text: String,
         memory: String,
+        /// Asked by another agent, not typed here.
+        agent: Option<Asked>,
     },
+    /// Another agent's request that does not start, and why.
+    Refuse(String, String),
+    /// Live: the microphone stays open and the agent answers as you talk.
+    Live(bool, String),
     TalkStart {
         memory: String,
     },
@@ -70,6 +84,8 @@ pub enum Out {
     /// Guide mode shows something there.
     Point(Pt, String),
     Draw(Shape, f64),
+    /// The live model speaks: PCM16 24 kHz mono.
+    Voice(Vec<u8>),
     /// The task is over: nothing is shared any more. The reason when it
     /// ended because of a problem.
     Ended(Option<String>),
@@ -100,6 +116,8 @@ pub trait Host {
 const FRAME_EVERY: Duration = Duration::from_millis(400);
 /// Where typing would go, between two pictures.
 const STATE_EVERY: Duration = Duration::from_millis(250);
+/// Between two tries to be reachable for other agents.
+const DOOR_EVERY: Duration = Duration::from_secs(3);
 /// A recording nothing came of, or a request the brain never took up.
 const QUIET: Duration = Duration::from_secs(40);
 /// The brain has its own step and time limits; this only ends a lost one.
@@ -128,7 +146,13 @@ impl Capture for NoCapture {
 
 fn idle_backends() -> Backends {
     Backends {
-        capture: Box::new(NoCapture(Vec::new())),
+        capture: Box::new(NoCapture(vec![DisplayInfo {
+            id: 1,
+            width_pt: 1920.0,
+            height_pt: 1080.0,
+            scale: 1.0,
+            origin: [0.0, 0.0],
+        }])),
         ..fakes::backends(None).0
     }
 }
@@ -137,6 +161,8 @@ struct Conn {
     c: Client<WsTransport>,
     /// The mode, and whether `open` may move the task to another app.
     key: (Mode, bool),
+    /// Only there so other agents can ask; it never saw a screen.
+    door: bool,
     events: Rc<RefCell<VecDeque<String>>>,
     memory: String,
     /// Results already looked at.
@@ -149,6 +175,9 @@ struct Task {
     /// The brain took it up, so its end is a real end.
     seen: bool,
     talking: bool,
+    live: bool,
+    /// Live ended by itself, with the reason.
+    live_over: Option<Option<String>>,
     open: Vec<String>,
     frame_at: Option<Instant>,
     frame_cost: Duration,
@@ -167,6 +196,11 @@ pub struct Worker<H: Host> {
     brain: Option<(Brain, (String, String, String))>,
     conn: Option<Conn>,
     task: Option<Task>,
+    /// The agent waiting to hear which task its request became.
+    asked: Option<String>,
+    /// Answers to other agents, sent on the next connection there is.
+    replies: Vec<Value>,
+    door_at: Option<Instant>,
 }
 
 impl<H: Host> Worker<H> {
@@ -179,6 +213,9 @@ impl<H: Host> Worker<H> {
             brain: None,
             conn: None,
             task: None,
+            asked: None,
+            replies: Vec::new(),
+            door_at: None,
         }
     }
 
@@ -203,6 +240,7 @@ impl<H: Host> Worker<H> {
                 next = rx.try_recv().ok();
             }
             self.step();
+            self.agents();
         }
     }
 
@@ -214,6 +252,9 @@ impl<H: Host> Worker<H> {
         match cmd {
             Cmd::Settings(s) => {
                 let restart = s.brain_key() != self.settings.brain_key();
+                if s.agents != self.settings.agents && self.task.is_none() {
+                    self.conn = None; // it says anew whether agents may ask
+                }
                 self.settings = *s;
                 // A running brain follows the new model at once; a brain that
                 // was never started waits for the first request.
@@ -226,23 +267,51 @@ impl<H: Host> Worker<H> {
                 self.brain = None;
                 let _ = self.ensure_brain();
             }
-            Cmd::Run { text, memory } => {
+            Cmd::Refuse(id, why) => self.replies.push(json!({ "request_id": id, "error": why })),
+            Cmd::Live(true, memory) => {
                 if self.task.is_none() {
-                    self.begin(&memory);
+                    self.begin(&memory, false);
+                }
+                if let Some(t) = &mut self.task {
+                    t.live = true;
+                    t.talking = false;
+                }
+                let speak = self.settings.speak_replies;
+                self.send(ev::LIVE_START, json!({ "speak": speak }));
+            }
+            Cmd::Live(false, _) => {
+                if self.task.as_ref().is_some_and(|t| t.live) {
+                    self.send(ev::LIVE_STOP, json!({}));
+                    self.end(None);
+                }
+            }
+            Cmd::Run { text, memory, agent } => {
+                if let Some(a) = agent {
+                    if self.task.is_some() {
+                        let busy = "Airborne is busy with another task. Try again when it is done.";
+                        return self.take(Cmd::Refuse(a.id, busy.into()));
+                    }
+                    self.asked = Some(a.id);
+                    self.begin(&memory, a.dry_run);
+                    // Not the user's own words: never remembered as theirs.
+                    return self.send(ev::INPUT_TEXT_APPEND, json!({ "text": text, "replay": true }));
+                }
+                if self.task.is_none() {
+                    self.begin(&memory, false);
                 }
                 // While a task runs, more text goes to the same task, as on the Mac.
                 self.send(ev::INPUT_TEXT_APPEND, json!({ "text": text }));
             }
             Cmd::TalkStart { memory } => {
                 if self.task.is_none() {
-                    self.begin(&memory);
+                    self.begin(&memory, false);
                 }
                 if let Some(t) = &mut self.task {
                     t.talking = true;
                 }
             }
             Cmd::Audio(pcm) => {
-                if self.task.as_ref().is_some_and(|t| t.talking)
+                if self.task.as_ref().is_some_and(|t| t.talking || t.live)
                     && let Some(Err(e)) = self.conn.as_mut().map(|c| c.c.send_audio(&pcm))
                 {
                     self.lost(e);
@@ -257,7 +326,7 @@ impl<H: Host> Worker<H> {
             }
             Cmd::Insert(text) => {
                 if self.task.is_none() {
-                    self.begin("");
+                    self.begin("", false);
                 }
                 self.send(ev::ANSWER_INSERT, json!({ "text": text }));
             }
@@ -274,6 +343,7 @@ impl<H: Host> Worker<H> {
                     self.tell(Out::Stopped);
                     self.drop_conn();
                     self.task = None;
+                    self.over(Some("The user stopped it."));
                     self.tell(Out::Ended(None));
                 }
             }
@@ -311,10 +381,47 @@ impl<H: Host> Worker<H> {
         }
     }
 
-    fn begin(&mut self, memory: &str) {
-        if let Err(e) = self.try_begin(memory) {
+    /// The agent that asked hears why its request became no task.
+    fn over(&mut self, why: Option<&str>) {
+        if let Some(id) = self.asked.take() {
+            let why = why
+                .filter(|w| !w.is_empty())
+                .unwrap_or("Airborne did not take the request.");
+            let why: String = why.chars().take(400).collect();
+            self.replies.push(json!({ "request_id": id, "error": why }));
+        }
+    }
+
+    /// Between tasks: be reachable for other agents when the user allows it,
+    /// and send them their answers.
+    fn agents(&mut self) {
+        let wanted = self.settings.agents || !self.replies.is_empty();
+        if self.conn.is_none()
+            && self.task.is_none()
+            && wanted
+            && self.brain.is_some()
+            && self.settings.consented()
+            && self.door_at.is_none_or(|t| t.elapsed() > DOOR_EVERY)
+        {
+            self.door_at = Some(Instant::now());
+            let scope = CaptureScope::FullScreen { display: 1 };
+            if let Ok(c) = self.connect((Mode::DryRun, false), scope, idle_backends()) {
+                self.conn = Some(Conn { door: true, ..c });
+                self.door_at = None;
+            }
+        }
+        if let Some(c) = &mut self.conn {
+            for r in std::mem::take(&mut self.replies) {
+                let _ = c.c.send_event(ev::AGENT_REPLY, &r);
+            }
+        }
+    }
+
+    fn begin(&mut self, memory: &str, dry_run: bool) {
+        if let Err(e) = self.try_begin(memory, dry_run) {
             self.drop_conn();
             self.task = None;
+            self.over(Some(if e.is_empty() { "The user stopped it." } else { &e }));
             if e.is_empty() {
                 self.tell(Out::Stopped);
             }
@@ -322,7 +429,7 @@ impl<H: Host> Worker<H> {
         }
     }
 
-    fn try_begin(&mut self, memory: &str) -> Result<(), String> {
+    fn try_begin(&mut self, memory: &str, dry_run: bool) -> Result<(), String> {
         let stops = self.stops.load(Ordering::SeqCst);
         if !self.settings.consented() {
             return Err("Nothing was sent: first accept who gets your screen.".into());
@@ -330,6 +437,7 @@ impl<H: Host> Worker<H> {
         self.ensure_brain()?;
         let s = self.settings.clone();
         let mode = match s.mode.as_str() {
+            _ if dry_run => Mode::DryRun,
             "background" => Mode::Background,
             "drive" if s.drive_consent => Mode::Drive,
             "guide" => Mode::Guide,
@@ -363,7 +471,7 @@ impl<H: Host> Worker<H> {
         let monitor = self.host.monitor()?;
         let key = (mode, mode == Mode::Background && !s.private);
         match &mut self.conn {
-            Some(c) if c.key == key && c.c.cfg.scope == scope => c.c.set_backends(backends),
+            Some(c) if !c.door && c.key == key && c.c.cfg.scope == scope => c.c.set_backends(backends),
             _ => {
                 self.conn = None;
                 self.conn = Some(self.connect(key, scope, backends)?);
@@ -414,6 +522,16 @@ impl<H: Host> Worker<H> {
         cfg.drive_consent = key.0 == Mode::Drive && self.settings.drive_consent;
         cfg.confirm = ConfirmPolicy::Window;
         cfg.follow = key.1;
+        cfg.extra = vec![
+            "live",
+            "voice.out",
+            if self.settings.agents { AGENTS } else { AGENTS_OFF },
+        ];
+        cfg.tolerance = match self.settings.pointer_tolerance.as_str() {
+            "sensitive" => Tolerance::Sensitive,
+            "assistive" => Tolerance::Assistive,
+            _ => Tolerance::Standard,
+        };
         cfg.scope = scope;
         let t = WsTransport::connect(&brain.url, Duration::from_secs(5))?;
         let mut c = Client::new(cfg, t, backends);
@@ -433,6 +551,7 @@ impl<H: Host> Worker<H> {
         Ok(Conn {
             c,
             key,
+            door: false,
             events,
             memory: String::new(),
             judged: 0,
@@ -454,6 +573,7 @@ impl<H: Host> Worker<H> {
             // Esc twice.
             self.drop_conn();
             self.task = None;
+            self.over(Some("The user stopped it."));
             self.tell(Out::Stopped);
             return self.tell(Out::Ended(None));
         }
@@ -465,6 +585,14 @@ impl<H: Host> Worker<H> {
         for e in &events {
             self.follow(e);
             self.tell(Out::Event(e.clone()));
+        }
+        let voice = self
+            .conn
+            .as_mut()
+            .map(|c| std::mem::take(&mut c.c.voice))
+            .unwrap_or_default();
+        for pcm in voice {
+            self.tell(Out::Voice(pcm));
         }
         let mut failed = Vec::new();
         if let Some(c) = &mut self.conn {
@@ -479,11 +607,19 @@ impl<H: Host> Worker<H> {
             return self.lost(e);
         }
         let Some(t) = &mut self.task else { return };
+        if let Some(why) = t.live_over.take() {
+            return self.end(why);
+        }
         let age = t.started.map_or(Duration::ZERO, |s| s.elapsed());
-        if t.seen && t.open.is_empty() && !t.talking {
+        if t.live && age > LONGEST {
+            return self.end(Some(
+                "Live ran for 20 minutes, so I turned it off. Turn it on again to go on.".into(),
+            ));
+        }
+        if !t.live && t.seen && t.open.is_empty() && !t.talking {
             return self.end(None);
         }
-        if !t.seen && !t.talking && age > QUIET || age > LONGEST {
+        if !t.live && !t.seen && !t.talking && age > QUIET || age > LONGEST {
             return self.end(Some("That took too long, so I stopped.".into()));
         }
         let every = FRAME_EVERY.max(t.frame_cost * 3);
@@ -525,16 +661,27 @@ impl<H: Host> Worker<H> {
                 match d["state"].as_str() {
                     Some("active" | "queued") => {
                         task.seen = true;
+                        if let Some(asked) = self.asked.take() {
+                            self.replies
+                                .push(json!({ "request_id": asked, "task_id": d["task_id"] }));
+                        }
                         task.open.push(id);
                     }
                     _ => task.seen = true,
                 }
+            }
+            "live.state" if task.live && d["on"] != true => {
+                task.live_over = Some(d["error"].as_str().map(str::to_string));
             }
             "error" => {
                 // Refused before a task existed.
                 let code = d["code"].as_str().unwrap_or("");
                 if !task.seen && !task.talking && code != "audio_busy" {
                     task.seen = true;
+                    if let Some(asked) = self.asked.take() {
+                        let why: String = d["message"].as_str().unwrap_or("refused").chars().take(400).collect();
+                        self.replies.push(json!({ "request_id": asked, "error": why }));
+                    }
                 }
             }
             "computer.safety.started" => {
@@ -620,6 +767,7 @@ impl<H: Host> Worker<H> {
         self.drop_conn();
         // Whatever is wrong with this brain, the next task gets a fresh one.
         if self.task.take().is_some() {
+            self.over(Some(&why));
             if !airborne_windows::brain::listening_url(self.brain.as_ref().map_or("", |b| &b.0.url)) {
                 self.brain = None;
                 self.tell(Out::Brain("failed", why.clone()));
@@ -638,6 +786,7 @@ impl<H: Host> Worker<H> {
     /// conversation.
     fn end(&mut self, why: Option<String>) {
         let Some(task) = self.task.take() else { return };
+        self.over(why.as_deref());
         if why.is_some() || !task.open.is_empty() {
             if let Some(c) = &mut self.conn {
                 let _ = c.c.stop();
