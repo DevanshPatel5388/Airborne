@@ -2,7 +2,9 @@
 # Airborne AppImage entry point.
 #
 #   Airborne.AppImage [client flags]   start the brain on 127.0.0.1:8765 if
-#                                      none is running, then the client
+#                                      none is running, then the client. A
+#                                      brain that already runs is refused
+#                                      without --use-running-brain
 #   Airborne.AppImage brain [flags]    run only the brain (loopback)
 #   Airborne.AppImage client [flags]   run only the client
 #
@@ -61,7 +63,9 @@ need_pipewire
 
 # Only the token made below proves a brain; never one from the environment.
 unset AIRBORNE_OWNER_TOKEN AIRBORNE_OWNER_BRAIN
-# A brain already listens: the client uses it. If it is another Airborne's
+# Something already listens there, and this script did not start it: the client
+# gets no token, so it refuses it (exit 4) unless --use-running-brain is given,
+# and then asks before anything is sent. If it is another Airborne's
 # brain, which serves only the Airborne that started it, the client says so in
 # plain words and exits 3 (close the other Airborne first).
 if listening; then
@@ -93,7 +97,7 @@ trap 'exit 143' TERM
 # once; the client proves it holds the same token and checks the brain's
 # answer before anything is sent, so a program that only holds the port gets
 # nothing (same handshake as the Mac app). A brain this script did not start
-# (the exec above) gets no token, and the client says it is not verified.
+# (the exec above) gets no token, and the client refuses it by default.
 AIRBORNE_OWNER_TOKEN=$("$PY" -I -c 'import secrets; print(secrets.token_hex(32))')
 AIRBORNE_OWNER_BRAIN=ws://127.0.0.1:8765/v1/session
 export AIRBORNE_OWNER_TOKEN AIRBORNE_OWNER_BRAIN

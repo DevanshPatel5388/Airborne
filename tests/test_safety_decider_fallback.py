@@ -136,7 +136,10 @@ def test_a_failing_decider_still_falls_back_to_the_offline_check():
     v = asyncio.run(
         SafetyGate(Broken(), platform="macos").check(parse_line("click 500 300"), None, "Task: open the weather app")
     )
-    assert v.action == "allow" and v.backend == "local (decider failed: RuntimeError)"
+    # The offline check answered (no risk in these words); the click itself
+    # asks, because that check cannot see what is under the point.
+    assert v.backend == "local (decider failed: RuntimeError)" and v.risk == 0.0
+    assert v.action == "confirm" and v.reason.startswith("the click target is unknown")
 
 
 def test_a_normal_low_score_still_runs():

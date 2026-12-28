@@ -224,6 +224,8 @@ fn xvfb_end_to_end() {
             fake: false,
             seconds: 20,
             yes: false,
+            // The fake brain has no owner token.
+            use_running_brain: true,
             allow_drive: false,
             confirm: "deny".into(),
         };

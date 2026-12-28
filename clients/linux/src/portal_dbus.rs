@@ -420,6 +420,12 @@ impl Input for RemoteInput {
         "portal-remote-desktop"
     }
 
+    /// The compositor sends it to whatever is under the pointer or has the
+    /// focus, and does not say which window that is.
+    fn confines_drive(&self) -> bool {
+        false
+    }
+
     fn post(
         &mut self,
         events: &[PlannedEvent],

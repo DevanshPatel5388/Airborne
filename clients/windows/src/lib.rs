@@ -74,7 +74,7 @@ pub fn main() -> i32 {
         // --fake never starts a brain: it is the Start menu entry's check
         // for one that already answers.
         let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
-        runner::run_with_output(CLIENT_NAME, &a, backends, RunHooks::fake(), print).map_err(explain)
+        runner::run_with_output(CLIENT_NAME, &a, backends, RunHooks::fake_in_terminal(&a), print).map_err(explain)
     } else {
         run_real(&a, print)
     };

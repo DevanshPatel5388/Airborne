@@ -239,6 +239,8 @@ impl<T: Transport> Client<T> {
 
     /// Send `session.create` and wait for `session.created`.
     pub fn start(&mut self, timeout: Duration) -> Result<SessionCreated, String> {
+        let bound = self.binding().is_some();
+        safety::check_drive_target(self.cfg.mode, bound, self.b.input.confines_drive())?;
         let mut modes = vec![Mode::DryRun];
         if self.cfg.mode != Mode::DryRun {
             modes.push(self.cfg.mode);
@@ -295,40 +297,39 @@ impl<T: Transport> Client<T> {
         }
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;
-        let Some(expected) = expected else {
-            while Instant::now() < deadline {
-                let event = self.pump(deadline - Instant::now()).map_err(another_airborne)?;
-                if let Some(BrainEvent::SessionCreated(c)) = event {
-                    return Ok(c);
-                }
-            }
-            return Err("no session.created from the brain".into());
+        // The reason alone, or with a token: the brain is not ours, and why.
+        let refused = |why: String| match expected {
+            Some(_) => format!("{NOT_OURS} ({why})"),
+            None => why,
         };
         // Until the brain proves the token, nothing it sends is acted on:
         // only session.created is read and every other event is dropped (no
         // command runs, no element table or confirmation reply goes out), as
-        // in the Mac app. A brain started with a token closes a session that
-        // does not prove it; one that does not answer is no more ours.
+        // in the Mac app. The same without a token: the user has not said yes
+        // to that brain yet. A brain started with a token closes a session
+        // that does not prove it; one that does not answer is no more ours.
         while Instant::now() < deadline {
             let text = match self.t.recv(deadline - Instant::now()) {
                 Ok(None) | Ok(Some(Incoming::Binary(_))) => continue,
                 Ok(Some(Incoming::Text(t))) => t,
                 Ok(Some(Incoming::Closed)) => {
                     let why = closed(self.t.close_reason());
-                    return Err(another_airborne(format!("{NOT_OURS} ({why})")));
+                    return Err(another_airborne(refused(why)));
                 }
-                Err(e) => return Err(format!("{NOT_OURS} ({e})")),
+                Err(e) => return Err(another_airborne(refused(e))),
             };
             let Ok(BrainEvent::SessionCreated(c)) = BrainEvent::parse(&text) else {
                 continue;
             };
-            if !c.owner_proof.as_deref().is_some_and(|p| owner::matches(p, &expected)) {
+            if let Some(expected) = &expected
+                && !c.owner_proof.as_deref().is_some_and(|p| owner::matches(p, expected))
+            {
                 return Err(NOT_OURS.into());
             }
             self.handle(&BrainEvent::SessionCreated(c.clone()))?;
             return Ok(c);
         }
-        Err(format!("{NOT_OURS} (no session.created from the brain)"))
+        Err(refused("no session.created from the brain".into()))
     }
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
@@ -694,6 +695,11 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    fn check_mode(&self, cmd_mode: Option<Mode>, bound: bool) -> Result<(), String> {
+        let confined = self.b.input.confines_drive();
+        safety::check_mode(self.cfg.mode, cmd_mode, self.cfg.drive_consent, bound, confined)
+    }
+
     fn run(&mut self, c: &WireCommand) -> Result<Value, String> {
         if self.stopped {
             return Err("bad_command: stopped by the user".into());
@@ -703,7 +709,7 @@ impl<T: Transport> Client<T> {
             return Ok(json!({ "via": "noop" }));
         }
         let target = self.binding();
-        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
+        self.check_mode(c.mode, target.is_some())?;
         if line.is_element() {
             return self.run_element(c, &line);
         }
@@ -832,7 +838,7 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let bound = self.binding().is_some() || self.cfg.follow;
-        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, bound)?;
+        self.check_mode(c.mode, bound)?;
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
         if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
             && !self.cfg.follow

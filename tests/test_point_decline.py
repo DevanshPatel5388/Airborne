@@ -35,6 +35,11 @@ def _brain(script, lines, decline=True):
     asked = []
 
     async def confirm(cmd, verdict):
+        if verdict.reason.startswith("the click target is unknown"):
+            # The offline check cannot see the screen, so a click nobody can
+            # name asks (tests/test_gate_security_fixes.py). Not what these
+            # tests are about: the user says yes to it.
+            return True
         asked.append(cmd.raw)
         return not decline
 

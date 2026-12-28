@@ -111,6 +111,7 @@ struct SettingsView: View {
             }
             startupSection
             safetySection
+            agentsSection
             brainSection
             Section(header: FormHeader("Setup")) {
                 LabeledContent("Onboarding") {
@@ -148,6 +149,18 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 Text(state.pointerTolerance.note + " Used in Drive and Dry-run.").font(T.callout).foregroundStyle(P.ink2)
+            }
+        }
+    }
+
+    var agentsSection: some View {
+        Section(header: FormHeader("Agents")) {
+            Toggle(isOn: $state.otherAgents) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Let other agents give Airborne tasks")
+                    Text("When this is on, other programs running as you, such as an MCP client, can see the screen Airborne sees and act through Airborne in its current mode.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
             }
         }
     }

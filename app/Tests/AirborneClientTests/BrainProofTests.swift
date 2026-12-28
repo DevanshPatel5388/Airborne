@@ -155,6 +155,61 @@ import Testing
         s.close()
     }
 
+    /// A brain without an owner proof to give gets nothing before
+    /// session.created either, and nothing it sends before that is handled.
+    @Test func nothingIsHandledOrSentBeforeSessionCreatedForAnyBrain() {
+        let (s, sent) = session(owner: false)
+        var ran = [String]()
+        var said = [String]()
+        var queries = 0
+        s.events.commandDone = { c, _ in ran.append(c.cmd_id) }
+        s.events.say = { said.append($0) }
+        s.events.axQuery = { _, _, _ in queries += 1 }
+        s.opened()
+        s.handle(commands)
+        s.handle(Envelope(type: EventType.axQuery, ts: 0, data: ["query_id": "q1"]))
+        s.handle(Envelope(type: EventType.say, ts: 0, data: ["text": "hello"]))
+        s.publishState()
+        s.sendText("hello")
+        #expect(s.queue.isEmpty && s.inFlight == nil && ran.isEmpty && said.isEmpty && queries == 0)
+        #expect(sent.value.map(\.type) == [EventType.sessionCreate])
+        s.handle(created(proof: nil))
+        s.sendText("hello")
+        #expect(sent.value.contains { $0.type == EventType.inputTextAppend })
+        s.close()
+    }
+
+    /// A cleartext link to another computer never opens.
+    @Test func aCleartextBrainOnAnotherComputerIsRefusedBeforeConnecting() throws {
+        var cfg = SessionConfig()
+        cfg.inputTap = false
+        cfg.captureEnabled = false
+        cfg.brainURL = try #require(URL(string: "ws://gpu-box.lan:8765/v1/session"))
+        let s = ClientSession(config: cfg)
+        var why: String?
+        s.events.disconnected = { why = $0 }
+        s.start()
+        #expect(why == BrainLaunch.cleartextRefusal)
+        #expect(s.connection.task == nil)
+    }
+
+    /// Settings > Agents off (the app's default) is said in session.create.
+    @Test func sessionCreateSaysWhenOtherAgentsAreRefused() throws {
+        for refuse in [false, true] {
+            var cfg = SessionConfig()
+            cfg.refuseOtherAgents = refuse
+            let s = ClientSession(config: cfg)
+            var sent: [Envelope] = []
+            s.connection.sentTap = { sent.append($0) }
+            s.opened()
+            let create = try #require(sent.first)
+            let capabilities = (create.data["capabilities"]?.array ?? []).compactMap { $0.string }
+            #expect(capabilities.contains("agents.off") == refuse)
+            #expect(!capabilities.contains("agents"))
+            s.close()
+        }
+    }
+
     @Test func aForeignListenerNoteNamesThePortAndTheWayOut() {
         let note = BrainLaunch.foreignListenerNote(url: "ws://127.0.0.1:8765/v1/session")
         #expect(note.contains("port 8765") && note.contains("Start the brain automatically"))

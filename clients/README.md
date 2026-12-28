@@ -28,19 +28,25 @@ at a Python with the brain installed; `make test-clients` sets it.
 Try a client against a local brain, with the fakes:
 
 ```
-cargo run --manifest-path clients/Cargo.toml -p airborne-linux -- --fake --text "show me a dry run"
+cargo run --manifest-path clients/Cargo.toml -p airborne-linux -- --fake --use-running-brain --text "show me a dry run"
 ```
+
+`--use-running-brain` is needed because you started that brain, not the client
+(see "Owner proof" below); type `yes` when it asks.
 
 Modes: dry-run (the default), background (needs `--private`: it acts only on
 the bound app), guide (explain, point and draw; the client refuses every
-acting command itself) and drive (needs the app's consent flow, so the
-headless binaries refuse it).
+acting command itself) and drive (moves the real mouse and keyboard; the
+headless binaries refuse it without `--allow-drive`). Drive with `--private`
+works on Windows only, where the client refuses every click and key that would
+land outside the bound app. Linux cannot confine them, so it refuses the
+combination: use background with `--private`, or drive without it.
 
 ## Linux client
 
 ```
-airborne-linux [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME|pid:N]
-               [--max-width N]
+airborne-linux [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME|pid:N]
+               [--max-width N] [--yes] [--use-running-brain] [--allow-drive]
 ```
 
 Screenshots are scaled down by a whole factor to at most 1920 px wide.
@@ -57,7 +63,7 @@ names this flag.
 | Private mode (fail closed) | the target's own window pixmaps (Composite) on a black frame; windows by `_NET_WM_PID` plus /proc start time; a window shows only after Damage reports the app redrew all of it since its pixmap was made (first redirect, map, resize) | ScreenCast portal, window source (the compositor streams that one window) |
 | Accessibility (Private mode only) | AT-SPI over zbus, only connections whose pid (and start time) is the target, checked again for every bus name met while walking; password text never read; full-screen runs never touch AT-SPI | same |
 | Background mode | AT-SPI Action (a press-like action only, never "action 0"), EditableText, Component.GrabFocus; pointer and keyboard untouched; coordinate input refused | same |
-| Drive mode | XTest (refused while the user holds a modifier) | RemoteDesktop portal |
+| Drive mode (`--allow-drive`, full screen only: refused with `--private`) | XTest (refused while the user holds a modifier) | RemoteDesktop portal |
 | Esc twice | XInput2 raw events; XTest input is tagged as the agent's | GlobalShortcuts portal stop shortcut (default Super+Esc), stops everything at once; counts only when the compositor reports the keys it bound |
 
 Background mode needs a working stop monitor: without one (no XInput2, or a
@@ -106,7 +112,11 @@ model only when you named one (`decider` / `stt` in the config file,
 `AIRBORNE_DECIDER` / `AIRBORNE_STT`, `--decider` / `--stt`). Both
 clients print at the start of every run which hosted services the brain sends
 the screen, text or audio to, from its `session.created`; a job an older brain
-does not report is printed as "an unknown service". `Airborne.AppImage brain`
+does not report is printed as "an unknown service". A model server of your own
+(Ollama, LM Studio, vLLM) that is not on this computer is named by its host,
+from `remote_hosts` in `session.created`; a brain that does not report it gets
+"As far as this client can tell, it is this one" instead of a promise that
+nothing leaves the computer. `Airborne.AppImage brain`
 and `airborne-brain.cmd` run by hand do not add the flag.
 
 Consent before the first frame: a run without `--text` connects, prints
@@ -128,8 +138,13 @@ Windows client's own start) gives it a fresh 32-byte token in
 with HMAC-SHA256 over a fresh nonce in `session.create` and stops with "brain
 not verified" before any frame unless the brain proves it back in
 `session.created` (the Mac app's handshake, `core/src/owner.rs`). A brain the
-launch did not start is used but named: "brain not verified: this launch did
-not start the brain". The Windows client starts its brain on the next free
+launch did not start is refused: "brain not verified: this launch did not
+start the brain", exit code 4, with no frame and no request text sent. To use
+a brain you started by hand, add `--use-running-brain`. A run with `--text`
+then says that Airborne did not start this brain and could not verify it, and
+sends no frame, request or app text until you type `yes`. It asks on every
+run, `--fake` ones too: an earlier yes and `--yes` do not count, the answer is
+not kept, and without a terminal the run is refused. The Windows client starts its brain on the next free
 port when another program (not a Airborne brain) holds the asked one.
 `AIRBORNE_OWNER_BRAIN` names the brain the token is for, so a token in the
 environment is never offered to a brain at another address. Until the proof

@@ -10,7 +10,9 @@ import Testing
     func session(sendsMicrophone: Bool) -> ClientSession {
         var cfg = SessionConfig()
         cfg.sendsMicrophone = sendsMicrophone
-        return ClientSession(config: cfg, overlay: OverlayController())
+        let s = ClientSession(config: cfg, overlay: OverlayController())
+        s.brainVerified = true  // as after session.created
+        return s
     }
 
     func liveOn(_ s: ClientSession) {

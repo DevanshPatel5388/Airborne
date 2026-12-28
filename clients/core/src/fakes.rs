@@ -167,6 +167,9 @@ impl Input for FakeInput {
     fn name(&self) -> &'static str {
         "fake"
     }
+    fn confines_drive(&self) -> bool {
+        true // posts nothing anywhere
+    }
     fn post(
         &mut self,
         events: &[PlannedEvent],

@@ -677,6 +677,11 @@ impl Input for XTestInput {
         "xtest"
     }
 
+    /// XTest input goes to whatever is under the pointer or has the focus.
+    fn confines_drive(&self) -> bool {
+        false
+    }
+
     fn post(
         &mut self,
         events: &[PlannedEvent],

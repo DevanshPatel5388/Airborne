@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install Airborne, the open-source voice and screen agent, in one line:
 #
-#   curl -fsSL https://github.com/DevanshPatel5388/Airborne/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/DevanshPatel5388/Airborne/main/docs/install.sh | sh
 #
 # macOS 14+: downloads Airborne-macOS.dmg from the latest release of
 # https://github.com/DevanshPatel5388/Airborne, checks it against SHA256SUMS from the same release, copies

@@ -67,6 +67,9 @@ pub enum Cmd {
 pub enum Out {
     /// "off", "starting", "ready" or "failed", with the reason.
     Brain(&'static str, String),
+    /// For this model, the hosts of the user's own model servers that are
+    /// not on this PC, as the brain reported them. None: it did not say.
+    RemoteHosts(String, Option<Vec<String>>),
     /// A task (or a recording) began: the screen is being shared from now.
     Began {
         app: String,
@@ -537,6 +540,8 @@ impl<H: Host> Worker<H> {
         let mut c = Client::new(cfg, t, backends);
         let created = c.start(Duration::from_secs(10))?;
         // The brain itself says who it sends to; that is what must be accepted.
+        // The window hears it first, so it can name a new one and ask.
+        self.tell(Out::RemoteHosts(self.settings.spec(), created.remote_hosts.clone()));
         let mut to = disclosure::recipients(&created, &disclosure::env_base_url);
         to.extend(disclosure::brain_recipient(&brain.url));
         let ok = self.settings.accepted.clone().unwrap_or_default();

@@ -137,7 +137,13 @@ fn runner_distinguishes_a_connection_check_from_an_unfinished_request() {
     use airborne_client_core::runner::{Args, parse_args, run};
 
     let Some(b) = brain() else { return };
-    let mut args = parse_args(&["--fake".into(), "--brain".into(), b.url.clone()]).unwrap();
+    let mut args = parse_args(&[
+        "--fake".into(),
+        "--use-running-brain".into(),
+        "--brain".into(),
+        b.url.clone(),
+    ])
+    .unwrap();
     let request = |args: &Args| run("airborne-test/0.1", args, fakes::backends(None).0);
     args.seconds = 0;
     assert!(request(&args).is_ok());
@@ -154,7 +160,10 @@ fn runner_distinguishes_a_connection_check_from_an_unfinished_request() {
 fn a_bare_run_says_it_was_a_connection_check() {
     // No --text used to print only the session line and exit 0 (#793).
     let Some(b) = brain() else { return };
-    let args: Vec<String> = ["--fake", "--brain", &b.url].iter().map(|s| s.to_string()).collect();
+    let args: Vec<String> = ["--fake", "--use-running-brain", "--brain", &b.url]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     let a = airborne_client_core::runner::parse_args(&args).unwrap();
     let out = airborne_client_core::runner::run("airborne-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(
@@ -175,6 +184,7 @@ fn a_refused_first_capture_leaves_a_line() {
     let Some(b) = brain() else { return };
     let args: Vec<String> = [
         "--fake",
+        "--use-running-brain",
         "--brain",
         &b.url,
         "--private",
@@ -206,10 +216,17 @@ fn a_refused_first_capture_leaves_a_line() {
 fn runner_takes_the_largest_seconds_without_overflowing() {
     // --seconds is a budget, not a deadline added to Instant::now().
     let Some(b) = brain() else { return };
-    let args: Vec<String> = ["--fake", "--brain", &b.url, "--text", "show me a dry run"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let args: Vec<String> = [
+        "--fake",
+        "--use-running-brain",
+        "--brain",
+        &b.url,
+        "--text",
+        "show me a dry run",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     let mut a = airborne_client_core::runner::parse_args(&args).unwrap();
     a.seconds = u64::MAX;
     let out = airborne_client_core::runner::run("airborne-test/0.1", &a, fakes::backends(None).0).unwrap();
@@ -221,6 +238,7 @@ fn the_binaries_runner_finishes_the_demo() {
     let Some(b) = brain() else { return };
     let args: Vec<String> = [
         "--fake",
+        "--use-running-brain",
         "--brain",
         &b.url,
         "--text",
@@ -246,6 +264,7 @@ fn the_runner_stops_on_escape_twice_from_the_monitor() {
     let Some(b) = brain() else { return };
     let args: Vec<String> = [
         "--fake",
+        "--use-running-brain",
         "--brain",
         &b.url,
         "--text",
@@ -385,9 +404,14 @@ fn the_brain_this_launch_started_proves_its_owner_token_before_any_frame() {
 }
 
 #[test]
-fn a_brain_this_launch_did_not_start_is_named_unverified() {
+fn a_brain_this_launch_did_not_start_is_refused_or_named_unverified() {
     let Some(b) = brain() else { return };
-    let a = airborne_client_core::runner::parse_args(&["--fake".into(), "--brain".into(), b.url.clone()]).unwrap();
+    let mut args = vec!["--fake".to_string(), "--brain".into(), b.url.clone()];
+    let a = airborne_client_core::runner::parse_args(&args).unwrap();
+    let err = airborne_client_core::runner::run("airborne-test/0.1", &a, fakes::backends(None).0).unwrap_err();
+    assert_eq!(airborne_client_core::runner::exit_code(Err(err)), 4);
+    args.push("--use-running-brain".into());
+    let a = airborne_client_core::runner::parse_args(&args).unwrap();
     let out = airborne_client_core::runner::run("airborne-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(
         out.iter()

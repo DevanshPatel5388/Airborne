@@ -281,6 +281,7 @@ import Testing
         cfg.captureEnabled = false
         cfg.inputTap = false
         let s = ClientSession(config: cfg)
+        s.brainVerified = true  // as after session.created
         var sent: [Envelope] = []
         s.connection.sentTap = { sent.append($0) }
         s.heldFrames(.noBounds, since: 4.5)

@@ -20,7 +20,7 @@ from airborne.decide.fake import FakeDecider
 from airborne.decide import local
 from airborne.decide.local import LocalDecider, risky
 from airborne.elements import parse_table
-from airborne.safety.gate import SafetyGate
+from airborne.safety.gate import BLIND_CLICK, SafetyGate
 
 from test_elements import payload
 from brain_host import as_brain_host
@@ -359,6 +359,9 @@ def test_gate_asks_for_inflected_risky_tasks(task, spelling, decider):
     ],
 )
 def test_gate_runs_ordinary_tasks_that_only_look_risky(task, decider):
+    # The task's words score no risk. The click still asks, for another
+    # reason: nobody can name its target and the offline check cannot see
+    # the screen (tests/test_gate_security_fixes.py).
     v, slow, elapsed = asyncio.run(gate_verdict(task, decider))
-    assert v.action == "allow", (task, v)
+    assert (v.action, v.risk, v.reason) == ("confirm", 0.0, BLIND_CLICK), (task, v)
     check_backend(v, slow, elapsed, decider)

@@ -15,8 +15,9 @@ echo.
 
 rem Is a brain answering? --fake: fake backends, so the check installs no
 rem input hooks and captures nothing from the screen; without --text it only
-rem connects, and exits 0 when the brain answers and 1 when none does. Any
-rem other code (2, 4 and up, or negative when Windows cannot load or stops the
+rem connects, and exits 1 when no brain answers, 3 or 4 when one does that
+rem this launcher did not start, and 0 when the brain is verified. Any
+rem other code (2, 5 and up, or negative when Windows cannot load or stops the
 rem client) means the client itself failed: stop and say so, never "ready".
 rem An ERRORLEVEL variable in the environment would hide the real code.
 set "ERRORLEVEL="
@@ -31,6 +32,9 @@ if "%CODE%"=="0" goto ready
 rem 3: another Airborne's brain answers and serves only the Airborne that
 rem started it. A second brain could not get the port: say so instead.
 if "%CODE%"=="3" goto other_airborne
+rem 4: something answers that this launcher did not start and that proved
+rem nothing: a brain started by hand, or another program on the port.
+if "%CODE%"=="4" goto unverified
 if not "%CODE%"=="1" goto client_failed
 rem No brain answers: start one, but only when its files are there. A brain
 rem that already answers needs none of them.
@@ -63,6 +67,13 @@ exit /b 1
 echo Airborne is already running: its brain serves only the Airborne that
 echo started it. Close the "Airborne brain" window on the taskbar (and the
 echo other Airborne window), then start Airborne again.
+goto stop
+
+:unverified
+echo Something Airborne did not start answers on port 8765, and Airborne cannot
+echo verify it, so nothing was shared with it. Close it, then start Airborne
+echo again. If it is a brain you started yourself, use it from a terminal:
+echo   airborne-windows --use-running-brain --text "..."
 goto stop
 
 :no_token

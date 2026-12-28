@@ -258,8 +258,11 @@ def test_only_irreversible_actions_ask():
     # the task: in a send task they ask, in a neutral task they run.
     for line in ('type "hello there"', "click 10 10", "press return"):
         assert run(local.check(parse_line(line), None, "Task: send Bob the report")).action == "confirm", line
-    for line in ('type "hello"', "click 10 10"):
-        assert run(local.check(parse_line(line), None, "Task: tidy the desktop")).action == "allow", line
+    assert run(local.check(parse_line('type "hello"'), None, "Task: tidy the desktop")).action == "allow"
+    # A click on a target nobody can name asks in a neutral task too: the
+    # offline check cannot see the screen.
+    v = run(local.check(parse_line("click 10 10"), None, "Task: tidy the desktop"))
+    assert v.action == "confirm" and v.risk == 0.0 and v.reason.startswith("the click target is unknown")
     # Return, or typed text with a space, with no named focus asks in any
     # task: it may press a Send button (tests/test_gate_bypasses.py and
     # tests/test_gate_round3.py cover the named cases).
@@ -1089,7 +1092,8 @@ def test_timed_out_decider_still_asks_for_a_pixel_click_in_a_send_task():
     assert v.backend.startswith("local") and v.action == "confirm"
     gate = SafetyGate(FakeDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05, platform="macos")
     v = run(gate.check(parse_line("click 500 300"), None, "Task: open the weather app"))
-    assert v.backend.startswith("local") and v.action == "allow"
+    assert v.backend.startswith("local") and v.risk == 0.0
+    assert v.action == "confirm" and v.reason.startswith("the click target is unknown")
 
 
 def test_live_confirmation_callback():

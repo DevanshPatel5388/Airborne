@@ -469,6 +469,13 @@ impl App {
                 self.brain = state;
                 self.problem = why;
             }
+            Out::RemoteHosts(spec, hosts) => {
+                let said = hosts.map(|h| (spec, h));
+                if said != self.settings.remote_hosts {
+                    self.settings.remote_hosts = said;
+                    self.push(&mut acts);
+                }
+            }
             Out::Began { .. } => {}
             Out::Voice(pcm) => acts.push(Act::Play(pcm)),
             Out::Draw(..) if !self.settings.drawings => {}
@@ -888,6 +895,7 @@ impl App {
             "sending": text::sending(s, self.active),
             "disclosure": text::disclosure(s),
             "consented": s.consented(), "new_recipients": s.new_recipients(), "recipients": s.recipients(),
+            "guessed_server": s.guessed_server(),
             "providers": text::PROVIDERS.iter().map(|p| json!({
                 "name": p.name, "hint": p.hint, "key": p.key.is_some(), "saved": self.keys.contains(&p.name),
             })).collect::<Vec<_>>(),
@@ -990,6 +998,27 @@ mod tests {
         a.pause(1.0);
         assert!(matches!(&a.ask("hi", 1.0)[..], [Act::Open("panel")]) && a.note.contains("paused"));
         assert!(matches!(&a.talk(true, 1.0)[..], [Act::Open("panel")]));
+    }
+
+    #[test]
+    fn a_model_server_elsewhere_is_named_and_can_be_accepted() {
+        let mut a = app();
+        a.settings.pick_provider("Local");
+        let spec = a.settings.spec();
+        assert_eq!(a.ask("hi", 1.0).len(), 2);
+        let hosts = |h: &str| Out::RemoteHosts(spec.clone(), Some(vec![h.to_string()]));
+        assert!(matches!(
+            &a.worker(hosts("gateway.example"), 1.0)[..],
+            [Act::Worker(Cmd::Settings(_))]
+        ));
+        assert!(a.worker(hosts("gateway.example"), 1.0).is_empty(), "nothing new");
+        a.worker(Out::Ended(Some("Nothing was sent".into())), 1.0);
+        let v = a.view(1.0);
+        assert_eq!(v["new_recipients"], json!(["your own server at gateway.example"]));
+        assert!(v["disclosure"].as_str().unwrap().contains("gateway.example"));
+        assert!(matches!(&a.ask("hi", 2.0)[..], [Act::Open(_)]), "not before a yes");
+        a.ui(&json!({"do": "accept"}), 2.0);
+        assert_eq!(a.ask("hi", 2.0).len(), 2);
     }
 
     #[test]

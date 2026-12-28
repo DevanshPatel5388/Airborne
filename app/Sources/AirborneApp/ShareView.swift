@@ -68,7 +68,7 @@ struct DisclosureView: View {
             Spacer(minLength: 0)
         }
         .padding(28)
-        .frame(width: 480, height: 250, alignment: .topLeading)
+        .frame(width: 480, height: 330, alignment: .topLeading)
         .background(P.surface)
     }
 }

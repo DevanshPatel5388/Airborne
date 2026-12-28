@@ -75,6 +75,7 @@ from ..commands import (
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
 from ..decide.local import BACKS_OUT, LocalDecider, normalize, readings, risky
+from ..open_links import link_asks
 from ..platforms import resolve_platform
 from ..types import Frame
 from .terminal import ask_line
@@ -192,6 +193,29 @@ _REMOTE_SCRIPT = (
 DENY_TEXT = re.compile(
     r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|"
     rf"{_REMOTE_SCRIPT}|\bdiskutil\s+erase|csrutil\s+disable)",
+    re.I | re.M,
+)
+# Variants DENY_TEXT misses. Kept apart from it: DENY_TEXT is copied into the
+# Rust port as written (clients/brain/gate/src/pypatterns.rs).
+# - rm with the recursive and force flags apart or spelled out (`rm -r -f ~`,
+#   `rm --recursive --force ~`, `rm -f -v -R x`), in either order.
+# - text decoded and piped into a shell (`echo ... | base64 -d | sh`,
+#   `| xxd -r -p | bash`, `openssl base64 -d ... | sh`).
+# - a file fetched and then run in the same line (`curl x -o a; sh a`,
+#   `wget -O a x && chmod +x a`, `curl x > a; . ./a`).
+# - shred with an option or a path (`shred -u x`, `shred ~/x`), not the prose
+#   "shred it".
+_ARG = r"[^\s;|&()<>]+[ \t]+"
+_SAVED = r"(?:-o|-O|--output|--output-document|>)[ \t=]*+(?:\./)?(?P<saved>[\w.~/-]+)"
+DENY_MORE = re.compile(
+    rf"\brm[ \t]+(?=(?:{_ARG})*?(?:-[a-z]*r[a-z]*|--recursive)(?![\w-]))"
+    rf"(?=(?:{_ARG})*?(?:-[a-z]*f[a-z]*|--force)(?![\w-]))"
+    rf"|\b(?:base64[ \t]+(?:{_ARG})*?(?:-[a-z]*d[a-z]*|--decode)|xxd[ \t]+(?:{_ARG})*?-[a-z]*r[a-z]*)"
+    rf"(?![\w-])[^\r\n|;&]*{_PIPE}\s*+{_TARGET}"
+    rf"|{_FETCH}[^\r\n;|&]*?{_SAVED}[^\r\n;|&]*(?:;|&&|\|\||[\r\n])\s*+"
+    rf"(?:(?:sudo|exec|nohup)[ \t]+)?(?:{_SHELL}|{_INTERP}|source|\.|chmod[ \t]+(?:{_ARG})*?\+?[0-7a-z+]*x[0-7a-z]*)"
+    r"[ \t]+(?:\./)?(?P=saved)(?![\w.-])"
+    r"|\bshred[ \t]+(?:-{1,2}\w|\S*(?:[/~]|\.\w))",
     re.I | re.M,
 )
 # Match command positions (including shell wrappers and pipelines) instead
@@ -1455,6 +1479,63 @@ ADDRESS_BAR_IDS = frozenset({"web_browser_address_and_search_field", "urlbar-inp
 ADDRESS_BAR_NAMES = frozenset({"address and search bar", "search or enter address"})
 
 
+def deny_shell(text: str) -> bool:
+    """Shell text the gate refuses: DENY_TEXT and its variants (DENY_MORE)."""
+    return bool(DENY_TEXT.search(text) or DENY_MORE.search(text))
+
+
+# Buttons and menu items that quit an app, close a window or end the session,
+# by how their name starts ("Quit Safari", "Close Window", "Shut Down…"). The
+# shortcuts ask through close_combos; these ask when pressed by name. A plain
+# "Close" or "Exit full screen" only dismisses, and is left out.
+QUITS = re.compile(
+    r"(?i)^(?:quit|force[ -]quit|exit(?![ -]full)|close[ -](?:window|all|tabs?|other)|shut[ -]?down|restart|reboot|"
+    r"log[ -]?(?:out|off)|sign[ -]?out|power[ -]off|"
+    r"salir|cerrar sesi[oó]n|apagar|reiniciar|quitter|fermer la fen[eê]tre|[eé]teindre|red[eé]marrer|"
+    r"beenden|fenster schlie[sß]+en|ausschalten|herunterfahren|neu starten|abmelden|"
+    r"sair|encerrar|desligar)(?![\w-])"
+)
+# Buttons whose whole name is one word that commits to something: an order, a
+# booking, a bid. Whole names only: "Order" is a button, "Sort order" is not.
+COMMITS = re.compile(r"(?i)^(?:order|book|bid|donate|subscribe|checkout|purchase|confirm (?:and|&) pay)[.!…]*$")
+# A click (or a mouse button going down or up) whose target the gate cannot
+# name, scored by a safety check that cannot see the screen: the task's
+# wording says nothing about what is under the point.
+BLIND_CLICK = "the click target is unknown and the safety check cannot see the screen"
+POINTER_VERBS = frozenset({"click", "double", "drag"})
+
+
+# Names of fields that take a secret: a password, a one-time or card security
+# code, a card number, a recovery phrase. Narrower than SENSITIVE_FIELD (which
+# also has e-mail, phone and address, and only withholds the fast path):
+# typing into one of these asks. Matched on every `readings()` copy.
+CREDENTIAL_FIELD = re.compile(
+    r"passwor[dt]|passcode|passphrase|kennwort|contrase[nñ]a|mot de passe|senha|парол|"
+    r"one[ -]?time|verification code|security code|auth(?:entication)? code|2fa|two[ -]factor|"
+    r"card number|cvv|cvc|recovery (?:phrase|key|code)|seed phrase|secret key|private key|api key|"
+    r"\b(?:pin|otp|totp)\b|密码|密碼|パスワード|비밀번호|كلمة المرور|पासवर्ड"
+)
+
+
+def credential_field(el: object) -> bool:
+    """A password field by role (`is_secure`), or a field whose own name asks
+    for a secret (CREDENTIAL_FIELD)."""
+    if is_secure(el):
+        return True
+    if not isinstance(el, dict):
+        return False
+    return any(CREDENTIAL_FIELD.search(r) for n in element_names(el) for r in readings(n))
+
+
+def is_secure(el: object) -> bool:
+    """A password field: AXSecureTextField as role or subrole, a role that
+    says password, or a client's `secure` mark."""
+    if not isinstance(el, dict):
+        return False
+    kind = f"{el.get('role') or ''} {el.get('subrole') or ''}".lower()
+    return el.get("secure") is True or "secure" in kind or "password" in kind
+
+
 def presses_return(cmd: Command) -> bool:
     """`press` or `hold` of Return, with or without modifiers (Enter is the
     same key: commands.py maps it to return)."""
@@ -1567,13 +1648,52 @@ def editor_text_area(el: dict, app: str | None) -> bool:
     return True
 
 
+# Controls that Return or Space presses: what happens is the control's own
+# action, so its name decides (the name and dialog floors), as for a click.
+# Every other role is something Return may be typed into: a text input, and
+# also a terminal ("terminal" on Linux, "text" on Windows), static text, a
+# group, a web area or a role the gate has never seen.
+PRESS_ROLES = frozenset(
+    {
+        "AXButton",
+        "AXLink",
+        "AXCheckBox",
+        "AXRadioButton",
+        "AXMenuItem",
+        "AXMenuButton",
+        "AXMenuBarItem",
+        "AXPopUpButton",
+        "AXDisclosureTriangle",
+        "AXSlider",
+        "AXSwitch",
+        "AXToggle",
+        "AXTab",
+        "AXRow",
+        "AXCell",
+        "button",
+        "link",
+        "checkbox",
+        "radio",
+        "menuitem",
+        "toggle",
+        "slider",
+        "tab",
+        "row",
+        "cell",
+    }
+)
+
+
 def return_may_send(el: object, app: str | None = None) -> bool:
-    """A text input whose Return can send or submit: every text input but a
+    """An element where Return can send, submit or run a line: every element
+    but a control Return only presses (PRESS_ROLES, judged by its name), a
     single-line search or address field and, with `app` (the bundle id of the
-    app it is in), a text area or document in an editor app."""
+    app it is in), a text area or document in an editor app. Safe kinds are
+    listed, not unsafe ones: a terminal the client calls "terminal", "text"
+    or anything else asks."""
     if not isinstance(el, dict):
         return False
-    if str(el.get("role") or "") not in TEXT_INPUT_ROLES or search_or_address_field(el):
+    if str(el.get("role") or "") in PRESS_ROLES or search_or_address_field(el):
         return False
     return not editor_text_area(el, app)
 
@@ -1629,8 +1749,19 @@ def _tab_then_press(text: str) -> bool:
 TYPED_LINE_CAP = 4000
 TYPED_LINE_NOTE = " (the whole typed line)"
 # Control+M is a carriage return and Control+J a line feed in a terminal: both
-# run the line like Return.
-RETURN_CHORDS = [{"control", "m"}, {"control", "j"}]
+# run the line like Return. Control+O (operate-and-get-next in readline) runs
+# it too. Every check that knows Return reads these through `submit_keys` and
+# `SafetyGate.submits`: the typed-line rules and both focus floors.
+SUBMIT_CHORDS = [{"control", "m"}, {"control", "j"}, {"control", "o"}]
+RETURN_CHORDS = SUBMIT_CHORDS
+SUBMIT_LETTERS = frozenset(next(iter(c - {"control"})) for c in SUBMIT_CHORDS)
+
+
+def submit_keys(keys: Iterable[str]) -> bool:
+    """Keys that, down together, act like Return: Return itself (with or
+    without modifiers) or a chord in SUBMIT_CHORDS."""
+    down = {_unside(k) for k in keys}
+    return "return" in down or any(c <= down for c in SUBMIT_CHORDS)
 
 
 @dataclass
@@ -1823,6 +1954,9 @@ class Verdict:
     decision_ms: float | None = None
     backend: str = ""
     fast: bool = False  # allowed by the fast path, without a decider call
+    # Asks only as BLIND_CLICK: the app it was assessed in (None: unknown),
+    # in a 1-tuple. An approval covers later such clicks in that app.
+    blind: tuple[str | None] | None = None
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -1882,6 +2016,14 @@ class SafetyGate:
         self.live = live
         self.confirmations = confirmations
         self.held: set[str] = set()
+        # Apps (bundle ids; None: unknown) where the user approved a click on
+        # an unknown target (BLIND_CLICK). A gate lives for one task or one
+        # batch of direct commands, so the approval ends with it.
+        self.blind_ok: set[str | None] = set()
+        # The lines are the user's own (an instant command: their words and
+        # their pointer, no model): the unknown-click and link rules guard
+        # against a model steered by what is on screen, so they do not apply.
+        self.own_lines = False
         # Typed since the last Return (TYPED_LINE_CAP); updated in finalize.
         # The server gives every gate of a session the session's record.
         self.line = TypedLine()
@@ -1912,25 +2054,22 @@ class SafetyGate:
         """Typed characters go down as chords (a held Cmd, Control or Option), not text."""
         return bool(self.held_keys() & CHORD_MODIFIERS)
 
-    def enters_line(self, cmd: Command) -> bool:
-        """The line runs: Return goes down (`press` or `hold` of it, or typed
-        text with a line break), or Control+M or Control+J, as a combo or as a
-        typed m or j under a held Control."""
-        if cmd.verb == "press":
-            keys = {_unside(k) for k in cmd.args["keys"]}
-        elif cmd.verb == "hold":
-            keys = {_unside(str(cmd.args.get("key")))}
-        elif cmd.verb in TEXT_VERBS:
+    def submits(self, cmd: Command, held: Iterable[str] = ()) -> bool:
+        """The line acts like Return: Return goes down (`press` or `hold` of
+        it, or typed text with a line break), or a submit chord (Control+M,
+        Control+J, Control+O), as a combo, with keys already held, or as a
+        typed m, j or o under a held Control. The one rule for "this may run
+        or send what was typed"; `held`: keys earlier planned lines hold."""
+        if cmd.verb in TEXT_VERBS:
             text = cmd.args["text"]
-            if "control" in self.held_keys():
-                return any(typed_key(ch) in ("m", "j", "return") for ch in text)
-            return has_line_break(text)
-        else:
-            return False
-        if "return" in keys:
-            return True
-        keys |= self.held_keys() & {"control"}
-        return any(c <= keys for c in RETURN_CHORDS)
+            if has_line_break(text):
+                return True
+            return "control" in self.held_keys(held) and any(typed_key(ch) in SUBMIT_LETTERS for ch in text)
+        return submit_keys(self.keys_down(cmd, held))
+
+    def enters_line(self, cmd: Command) -> bool:
+        """The line runs (`submits`, with the keys held now)."""
+        return self.submits(cmd)
 
     def keys_down(self, cmd: Command, held: Iterable[str] = ()) -> set[str]:
         """The keys a press or key hold puts down together, with the keys
@@ -1970,8 +2109,8 @@ class SafetyGate:
         # backslashes, which are path separators on Windows.
         joined = join_continuations(text)
         if (
-            DENY_TEXT.search(normalize_for_deny(text))
-            or (joined != text and DENY_TEXT.search(normalize_for_deny(joined)))
+            deny_shell(normalize_for_deny(text))
+            or (joined != text and deny_shell(normalize_for_deny(joined)))
             or (self.platform == "windows" and windows_deny(text))
         ):
             return Verdict("deny", "dangerous shell text")
@@ -2064,7 +2203,7 @@ class SafetyGate:
             return f"target is {under}"
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
-            if any(risky(n) for n in names):
+            if any(risky(n) or QUITS.match(n.strip()) or COMMITS.match(n.strip()) for n in names):
                 return f"target is {element_describe(el)}"
             dialog = element_dialog(el)
             if dialog and risky(dialog) and not BACKS_OUT.match(element_name(el)):
@@ -2172,6 +2311,8 @@ class SafetyGate:
         held: Iterable[str] = (),
         allow_fast: bool = True,
         app: str | None = None,
+        focus: Sequence[dict] = (),
+        request: str = "",
     ) -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
         several streamed commands so risk latency overlaps model writing.
@@ -2186,7 +2327,11 @@ class SafetyGate:
         the gate cannot tell a search field from a Send button. `app`: the
         bundle id of the app the line goes to, when the brain knows it is
         still in front (None: unknown); only an editor app in EDITOR_APPS
-        lets Return in a text area run without asking."""
+        lets Return in a text area run without asking. `focus`: the focused
+        element(s) for a line that types, whatever it types: typing into a
+        password field always asks. `request`: the user's own words for this
+        task ("" for direct commands); a link asks unless it only opens a
+        site's front page, a known search site, or a site those words name."""
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
@@ -2196,15 +2341,19 @@ class SafetyGate:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
             score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)
-            if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
+            submit = self.submits(cmd, held)
+            if not floor and (presses_focus(cmd) or submit) and not command_element(cmd) and not targets and not under:
                 floor = "the focused element is unknown"
-            if not floor and presses_return(cmd):
+            if not floor and submit:
                 # A known text field with focus is no reason to trust the
                 # score: Return in a chat composer sends, and a low score let
                 # it run (dev #353). It asks like unknown focus does, unless
                 # the field is a single-line search or address field, or a
                 # plain Return (Shift at most) in a document or text area of
-                # an editor app the client named.
+                # an editor app the client named. A submit chord (Control+M,
+                # Control+J, Control+O) is Return here, and so is any focus
+                # that is not a control Return merely presses: a terminal
+                # reached by `focus #N` asks.
                 plain = self.keys_down(cmd, held) <= {"return", "shift"}
                 editor = app if plain and self.platform == "macos" else None
                 field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor)), None)
@@ -2215,6 +2364,27 @@ class SafetyGate:
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.
                 floor = "the focused element is unknown"
+            if not floor and cmd.verb in TEXT_VERBS:
+                # Entering credentials asks first, whatever is typed and
+                # whatever the score: a password field by its role, or a
+                # focused field whose own name says password, card or code.
+                into = [*self._elements(cmd, targets), *focus]
+                secret = next((el for el in into if credential_field(el)), None)
+                if secret is not None:
+                    floor = f"the focused element is {element_describe(secret)}, a field for a password or code"
+            if not floor and cmd.verb == "open" and not self.own_lines:
+                why = link_asks(cmd.args["text"], request)
+                if why:
+                    floor = why
+            blind = None
+            if not floor and not self.own_lines and self.pointer_press(cmd, held) and self.blind(backend):
+                # The keyword check scored the task's wording, not the target
+                # (see risk()). With nothing known about what is under the
+                # point, or only an element with no name, the click asks; one
+                # approval covers the task's later clicks in the same app.
+                els = self._elements(cmd, targets)
+                if not under and not any(element_names(el) for el in els) and app not in self.blind_ok:
+                    floor, blind = BLIND_CLICK, (app,)
             if score is None:
                 # No usable score (a broken decider, see risk()): ask rather
                 # than read nothing as "no risk".
@@ -2227,10 +2397,29 @@ class SafetyGate:
                 # 0.36, and at 0.36 a report was deleted without asking. A
                 # target whose own name says send, submit, delete, pay or
                 # credentials always asks, whatever the score.
-                v = Verdict("confirm", floor, score, ms, backend)
+                v = Verdict("confirm", floor, score, ms, backend, blind=blind)
             else:
                 v = Verdict("allow", "", score, ms, backend)
         return v or Verdict("allow")
+
+    def pointer_press(self, cmd: Command, held: Iterable[str] = ()) -> bool:
+        """A mouse button goes down or up: a click, a drag, `hold mouse`,
+        `release mouse`, or `release all` with the button held."""
+        if cmd.verb in POINTER_VERBS:
+            return True
+        if cmd.verb not in ("hold", "release"):
+            return False
+        key = cmd.args.get("key")
+        return key == "mouse" or (cmd.verb == "release" and key == "all" and self.mouse_held(held))
+
+    def blind(self, backend: str) -> bool:
+        """The risk score came from a check that cannot see the screen: no
+        decider, the offline keyword check (also when it stood in for a
+        decider that failed or timed out), or a text-only decider."""
+        d = self.decider
+        if d is None or backend.startswith("local"):
+            return True
+        return not getattr(d, "sees_screen", not getattr(d, "text_only", False))
 
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
         return await self.finalize(cmd, await self.assess(cmd, frame, context))
@@ -2246,6 +2435,10 @@ class SafetyGate:
             again = self.rule_check(cmd)
             if again is not None and again.action != "allow":
                 v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend)
+        if v.action == "confirm" and v.blind is not None and v.blind[0] in self.blind_ok:
+            # Assessed before the user approved an earlier unknown click in
+            # this app (lines are assessed ahead, asked in order).
+            v = Verdict("allow", "", v.risk, v.decision_ms, v.backend)
         line = self.line_check(cmd)
         if line is not None and v.action != "deny" and (line.action == "deny" or v.action == "allow"):
             # Escalate only: a Return runs the whole line typed before it.
@@ -2329,6 +2522,8 @@ class SafetyGate:
                 except Exception:
                     ok = False
             if ok:
+                if v.blind is not None:
+                    self.blind_ok.add(v.blind[0])
                 v.action, v.reason = "allow", v.reason + " (confirmed by user)"
             else:
                 v.action, v.reason = "deny", v.reason + " (not confirmed)"

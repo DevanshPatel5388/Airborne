@@ -915,6 +915,10 @@ impl Input for OffTargetInput {
         self.inner.name()
     }
 
+    fn confines_drive(&self) -> bool {
+        self.inner.confines_drive()
+    }
+
     fn post(
         &mut self,
         events: &[PlannedEvent],
@@ -956,6 +960,80 @@ fn off_target_session(client: &str, mode: Mode, error: &'static str) -> (Client<
     assert!(c.capture_once().unwrap());
     while !brain.idle() {}
     (c, brain, h)
+}
+
+/// A backend like XTest or the RemoteDesktop portal: input goes wherever the
+/// pointer and the focus are.
+struct Unconfined(Box<dyn Input>);
+
+impl Input for Unconfined {
+    fn name(&self) -> &'static str {
+        "unconfined"
+    }
+    fn confines_drive(&self) -> bool {
+        false
+    }
+    fn post(
+        &mut self,
+        events: &[PlannedEvent],
+        mode: Mode,
+        target: Option<TargetBinding>,
+    ) -> Result<&'static str, String> {
+        self.0.post(events, mode, target)
+    }
+}
+
+#[test]
+fn drive_in_private_mode_is_refused_when_input_cannot_be_kept_in_the_app() {
+    let private = CaptureScope::Private {
+        display: 1,
+        binding: APP,
+        name: "FixtureApp".into(),
+    };
+    let client = |mode: Mode, scope: CaptureScope| {
+        let (client_end, brain_end) = mem_pair();
+        let (mut backends, h) = fakes::backends(matches!(scope, CaptureScope::Private { .. }).then_some(APP));
+        backends.input = Box::new(Unconfined(backends.input));
+        let mut cfg = ClientConfig::new("airborne-test/0.1");
+        cfg.mode = mode;
+        cfg.drive_consent = true;
+        cfg.scope = scope;
+        let mut brain = Brain(brain_end);
+        brain.say("session.created", json!({"session": "s_1", "brain": "airborne/0.2"}));
+        (Client::new(cfg, client_end, backends), brain, h)
+    };
+    // Refused before the brain hears anything.
+    let (mut c, mut brain, _) = client(Mode::Drive, private.clone());
+    let err = c.start(T).unwrap_err();
+    assert_eq!(err, airborne_client_core::safety::DRIVE_NOT_CONFINED);
+    assert!(brain.idle(), "nothing was sent");
+
+    // A session that got bound later refuses each command, and posts nothing.
+    let (mut c, mut brain, h) = client(Mode::Drive, CaptureScope::FullScreen { display: 1 });
+    c.start(T).unwrap();
+    brain.expect("session.create");
+    assert!(c.capture_once().unwrap());
+    while !brain.idle() {}
+    let click = json!([{"cmd_id": "c1", "line": "click 10 10", "frame_seq": 1}]);
+    let r = command(&mut brain, &mut c, click.clone());
+    assert_eq!(r[0]["ok"], true, "full screen drive still works: {r:?}");
+    let posted = h.posted.borrow().len();
+    c.cfg.scope = private.clone();
+    let r = command(&mut brain, &mut c, click);
+    assert!(
+        r[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("cannot be used with --private"),
+        "{r:?}"
+    );
+    assert_eq!(h.posted.borrow().len(), posted, "no input was posted");
+
+    // Background and dry-run on the bound app are untouched.
+    for mode in [Mode::Background, Mode::DryRun] {
+        let (mut c, _brain, _) = client(mode, private.clone());
+        c.start(T).unwrap();
+    }
 }
 
 #[test]
