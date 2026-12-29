@@ -668,6 +668,26 @@ class LiveAgent:
                     return None, f'{line!r}: use @"description" or a find ref, not raw coordinates'
         return resolved, None
 
+    def _known_target(self, resolved: str) -> dict[str, dict]:
+        """For a resolved click or drag, the element its point came from, as
+        {line: {role, title}} for the safety gate, which otherwise sees only
+        `click X Y`. Only an element the accessibility tree named (`via`
+        "ax"): a grounder's label is the model's own description of the
+        target, not what is there."""
+        p = parse_line(resolved)
+        if not isinstance(p, Command) or p.verb not in POINTER:
+            return {}
+        x, y = (p.args.get("x2"), p.args.get("y2")) if p.verb == "drag" else (p.args.get("x"), p.args.get("y"))
+        if x is None or y is None:
+            return {}
+        near = [f for f in self.refs.values() if abs(f.x - x) <= RAW_TOLERANCE_PX and abs(f.y - y) <= RAW_TOLERANCE_PX]
+        if not near:
+            return {}
+        f = min(near, key=lambda f: abs(f.x - x) + abs(f.y - y))
+        if f.via != "ax" or not f.label.strip():
+            return {}
+        return {resolved: {"role": f.role or "AXUnknown", "title": f.label.strip()[:200]}}
+
     async def tool_act(self, lines: list[str] | str = ()) -> dict:
         if isinstance(lines, str):
             lines = [l for l in lines.splitlines() if l.strip()]
@@ -698,7 +718,8 @@ class LiveAgent:
                     resolved, err = await self._resolve_line(line.strip())
                     if err:
                         return {"ok": False, "done": done, "error": err}
-                    out = await self.s.live_act([resolved])
+                    known = self._known_target(resolved)
+                    out = await (self.s.live_act([resolved], known) if known else self.s.live_act([resolved]))
                     status = out[-1] if out else "no result"
                     done.append(status)
                     self.last_act_t = self.s.clock.now()

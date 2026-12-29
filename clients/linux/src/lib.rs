@@ -54,6 +54,7 @@ use airborne_client_core::fakes;
 use airborne_client_core::privacy::TargetBinding;
 use airborne_client_core::protocol::Mode;
 use airborne_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
+use airborne_client_core::safety;
 use airborne_client_core::session::UserMonitor;
 
 use crate::monitor::ChannelMonitor;
@@ -197,7 +198,7 @@ pub fn main() -> i32 {
     // a PipeWire stream), so the fake ones stand in and no frame is sent.
     let result = if a.fake || a.text.is_none() {
         let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
-        runner::run_with_output(CLIENT_NAME, &a, backends, RunHooks::fake(), print)
+        runner::run_with_output(CLIENT_NAME, &a, backends, RunHooks::fake_in_terminal(&a), print)
     } else {
         run_real(&a, print)
     };
@@ -206,6 +207,9 @@ pub fn main() -> i32 {
 
 /// The Linux backends for this session.
 pub fn real_backends(mode: Mode, private: Option<&str>) -> Result<Real, String> {
+    // The session refuses this too; here it comes before any portal dialog.
+    // No Linux backend keeps real input inside one app.
+    safety::check_drive_target(mode, private.is_some(), false)?;
     #[cfg(target_os = "linux")]
     {
         linux::build(mode, private)
@@ -452,6 +456,20 @@ mod tests {
         assert!(poll().is_empty());
         #[cfg(not(target_os = "linux"))]
         assert!(real_backends(Mode::DryRun, None).err().unwrap().contains("Linux only"));
+    }
+
+    #[test]
+    fn drive_with_private_is_refused_before_any_backend_is_built() {
+        let err = real_backends(Mode::Drive, Some("gedit")).err().unwrap();
+        assert_eq!(err, safety::DRIVE_NOT_CONFINED);
+        assert!(!airborne_client_core::backend::Input::confines_drive(
+            &input::ElementsOnly
+        ));
+        #[cfg(not(target_os = "linux"))]
+        for (mode, private) in [(Mode::Drive, None), (Mode::Background, Some("gedit"))] {
+            let err = real_backends(mode, private).err().unwrap();
+            assert!(err.contains("Linux only"), "{err}");
+        }
     }
 
     #[test]

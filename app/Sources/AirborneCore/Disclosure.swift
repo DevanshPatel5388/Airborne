@@ -105,10 +105,15 @@ public enum Disclosure {
     /// connected brain reported (`session.created`), named with `recipient`.
     /// A brain the app did not start can use other companies than the app's
     /// settings say (a key in the shell it was started from).
+    /// `remoteHosts`: the self-hosted servers off this Mac the connected brain
+    /// reported (`session.created.remote_hosts`), named with `ownServers`.
+    /// `brain`: a brain the app did not start (`unstartedBrain`): it receives
+    /// everything itself, whatever it says about itself.
     public static func recipients(provider: String, model: String? = nil, liveProvider: String?, openAIKey: Bool,
                                   localBaseURL: String? = nil, voiceLocal: Bool = false,
                                   decider: String? = nil,
-                                  brainSpecs: [String] = [], baseURL: (String) -> String? = { _ in nil }) -> [String] {
+                                  brainSpecs: [String] = [], baseURL: (String) -> String? = { _ in nil },
+                                  remoteHosts: [String] = [], brain: String? = nil) -> [String] {
         var out: [String] = []
         func add(_ name: String?) { if let name, !out.contains(name) { out.append(name) } }
         add(plannerName(provider: provider, model: model))
@@ -119,7 +124,46 @@ public enum Disclosure {
         add(deciderCompany(decider))
         if openAIKey { add("OpenAI") }
         brainSpecs.forEach { add(recipient(spec: $0, baseURL: baseURL)) }
+        ownServers(remoteHosts, named: out).forEach { add($0) }
+        add(brain)
         return out
+    }
+
+    /// At most this many reported hosts are named one by one (the protocol's limit).
+    static let maxRemoteHosts = 8
+
+    /// The self-hosted servers a brain reported, as recipients ("your own
+    /// server at gpu-box.lan"). A host already in `named` ("the Ollama server
+    /// at gpu-box.lan") is not named twice. The hosts are text from the brain:
+    /// only hostname characters are kept, and one with none left is still a
+    /// recipient, at an unknown address.
+    public static func ownServers(_ hosts: [String], named: [String] = []) -> [String] {
+        var out: [String] = []
+        for raw in hosts.prefix(maxRemoteHosts) {
+            let host = hostnameOnly(raw)
+            let place = host.isEmpty ? "an unknown address" : host
+            let known = (named + out).contains { $0.lowercased().hasSuffix(" server at \(place)") }
+            if !known { out.append("your own server at \(place)") }
+        }
+        if hosts.count > maxRemoteHosts { out.append("other servers of yours") }
+        return out
+    }
+
+    /// The letters, digits, dots, hyphens, underscores and colons (IPv6) of `raw`, lowercase.
+    static func hostnameOnly(_ raw: String) -> String {
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789.-_:")
+        return String(raw.lowercased().filter { allowed.contains($0) }.prefix(253))
+    }
+
+    /// A brain the app did not start, as a recipient: "the brain at
+    /// gpu-box.lan". Consent is kept by name, so another host asks again.
+    public static func unstartedBrain(host: String) -> String {
+        "the brain at \(host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")))"
+    }
+
+    /// The sentence the first-run screen adds for it.
+    public static func unstartedBrainWarning(_ brain: String) -> String {
+        "Airborne did not start \(brain) and has not verified it. Continue only if you trust it."
     }
 
     /// A self-hosted server off this Mac ("the vLLM server at gpu-box.lan");
@@ -223,7 +267,12 @@ public enum Disclosure {
     /// The first-run screen, shown once before any frame is sent. With
     /// `voiceLocal`, speech becomes text on this Mac and the voice is not sent.
     /// With memory on (the default) it also says what memory sends.
-    public static func firstRun(recipients: [String], voiceLocal: Bool = false, memoryOn: Bool = false) -> String {
+    /// `brain`: a brain the app did not start, named as unverified.
+    public static func firstRun(recipients: [String], voiceLocal: Bool = false, memoryOn: Bool = false,
+                                brain: String? = nil) -> String {
+        if let brain {
+            return firstRun(recipients: recipients, voiceLocal: voiceLocal, memoryOn: memoryOn) + " " + unstartedBrainWarning(brain)
+        }
         guard !recipients.isEmpty else {
             let base = "Airborne reads your screen, your voice and the text of the app you are using on this Mac only, while it is running."
             return memoryOn ? base + " " + memoryLocal : base

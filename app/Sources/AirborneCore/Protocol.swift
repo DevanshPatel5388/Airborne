@@ -491,6 +491,10 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var stt: String? = nil
     /// The brain's speech-to-text runs on this Mac (whisper-local). Absent from older brains.
     public var voice_local: Bool?
+    /// Hosts of the self-hosted model servers the brain uses that are not on
+    /// the brain's computer; empty = none. Absent from older brains. Text
+    /// from the brain: shown only through `Disclosure.ownServers`.
+    public var remote_hosts: [String]? = nil
     /// The brain's half of the owner proof (BrainLaunch.ownerProof), only
     /// to the app that started it. Absent from any other brain.
     public var owner_proof: String? = nil

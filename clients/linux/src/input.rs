@@ -87,6 +87,9 @@ impl Input for ElementsOnly {
     fn name(&self) -> &'static str {
         "at-spi"
     }
+    fn confines_drive(&self) -> bool {
+        false // posts no drive input at all
+    }
     fn post(
         &mut self,
         _events: &[PlannedEvent],

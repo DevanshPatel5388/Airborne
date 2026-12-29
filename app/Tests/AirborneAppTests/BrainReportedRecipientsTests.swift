@@ -85,4 +85,56 @@ struct BrainReportedRecipientsTests {
                                                      voice_local: true))
         #expect(here.status == .connected && here.session === s)
     }
+
+    /// A self-hosted model on another computer: close, and ask with its host named.
+    @Test func aRemoteSelfHostedServerClosesAndAsks() {
+        let (state, _, disclosed) = connected(SessionCreated(
+            session: "s-gpu", provider: "ollama:qwen2.5vl:7b", decider: "local", stt: "off", voice_local: false,
+            remote_hosts: ["gpu-box.lan"]))
+        #expect(state.shownRecipients == ["your own server at gpu-box.lan"])
+        #expect(state.disclosureText.contains("your own server at gpu-box.lan") && !state.disclosureText.contains("on this Mac only"))
+        #expect(state.notesRecipient == "your own server at gpu-box.lan")
+        #expect(state.session == nil && state.status == .off && state.needsDisclosure && disclosed() == 1)
+        #expect(state.pendingText == ["open Notes"])
+    }
+
+    /// A brain the app did not start is accepted by its host, before any connection.
+    @Test func aBrainTheAppDidNotStartIsAskedAboutBeforeConnecting() {
+        let state = onboardingState()  // consent for what the settings name, with the app's own brain
+        #expect(state.unstartedBrain == nil && state.disclosureAccepted)
+        var disclosed = 0
+        state.showDisclosure = { disclosed += 1 }
+        state.brainURL = "wss://brain.example/v1/session"
+        state.connect()
+        #expect(state.session == nil && state.status == .off && state.needsDisclosure && disclosed == 1)
+        #expect(state.disclosureText.contains("did not start the brain at brain.example and has not verified it"))
+        state.consent.accept(state.shownRecipients)
+        #expect(state.disclosureAccepted)
+        state.brainURL = "wss://other.example/v1/session"
+        #expect(!state.disclosureAccepted, "consent for one brain never covers another host")
+        // The same on this Mac with auto-start off.
+        state.brainURL = "ws://127.0.0.1:8765/v1/session"
+        #expect(state.disclosureAccepted)
+        state.autoStartBrain = false
+        #expect(state.unstartedBrain == "the brain at 127.0.0.1" && !state.disclosureAccepted)
+    }
+
+    @Test func aCleartextBrainOnAnotherComputerIsRefused() {
+        let state = onboardingState()
+        var disclosed = 0
+        state.showDisclosure = { disclosed += 1 }
+        state.brainURL = "ws://gpu-box.lan:8765/v1/session"
+        state.connect()
+        #expect(state.session == nil && disclosed == 0)
+        #expect(state.status == .unreachable(BrainLaunch.cleartextRefusal) && state.brainNote == BrainLaunch.cleartextRefusal)
+    }
+
+    @Test func otherAgentsAreOffUntilTurnedOn() {
+        let state = onboardingState()
+        #expect(!state.otherAgents)
+        state.otherAgents = true
+        #expect(state.defaults.bool(forKey: "otherAgents"))
+        state.otherAgents = false
+        #expect(!state.defaults.bool(forKey: "otherAgents"))
+    }
 }

@@ -356,6 +356,11 @@ pub struct SessionCreated {
     /// Speech-to-text runs on this computer. Absent from older brains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_local: Option<bool>,
+    /// Hostnames of the self-hosted model servers the brain uses that are not
+    /// on this computer. Empty: it checked and there are none. Absent from
+    /// older brains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_hosts: Option<Vec<String>>,
     /// The brain's answer to the owner proof: HMAC-SHA256(token,
     /// "airborne owner brain\n" + nonce). Absent when no proof was asked or
     /// the brain holds no token.

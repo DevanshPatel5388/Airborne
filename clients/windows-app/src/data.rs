@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use airborne_client_core::disclosure::{env_base_url, recipient};
+use airborne_client_core::disclosure::{env_base_url, on_this_computer, recipient, remote_servers, self_hosted_label};
 use airborne_client_core::hide::hide;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -141,6 +141,9 @@ pub struct Settings {
     pub onboarding_step: String,
     /// Companies the user agreed to send to; None: never asked.
     pub accepted: Option<Vec<String>>,
+    /// The model the brain last reported its servers for, and the ones that
+    /// are not on this PC (`remote_hosts`). None: it never said.
+    pub remote_hosts: Option<(String, Vec<String>)>,
 }
 
 impl Default for Settings {
@@ -176,6 +179,7 @@ impl Default for Settings {
             onboarded: false,
             onboarding_step: String::new(),
             accepted: None,
+            remote_hosts: None,
         }
     }
 }
@@ -201,9 +205,10 @@ impl Settings {
         (self.spec(), speech, self.language.clone())
     }
     /// Change one setting from a window. Unknown names and wrong types change
-    /// nothing; `accepted` and `onboarded` are never set this way.
+    /// nothing; `accepted`, `onboarded` and `remote_hosts` are never set this
+    /// way.
     pub fn set(&mut self, name: &str, value: &Value) -> bool {
-        if matches!(name, "accepted" | "onboarded" | "provider") {
+        if matches!(name, "accepted" | "onboarded" | "provider" | "remote_hosts") {
             return false;
         }
         let Ok(Value::Object(mut all)) = serde_json::to_value(&*self) else {
@@ -244,11 +249,28 @@ impl Settings {
     }
     /// Who gets the screen, voice or text with these settings.
     pub fn recipients(&self) -> Vec<String> {
-        let mut out: Vec<String> = recipient(&self.spec(), &env_base_url).into_iter().collect();
+        // What the brain said about this model, else this app's own guess.
+        let mut out: Vec<String> = match self.known_hosts() {
+            Some(hosts) => recipient(&self.spec(), &on_this_computer)
+                .into_iter()
+                .chain(remote_servers(hosts))
+                .collect(),
+            None => recipient(&self.spec(), &env_base_url).into_iter().collect(),
+        };
         if (self.speech == "gemini" || self.live) && !out.iter().any(|r| r == "Google") {
             out.push("Google".into());
         }
         out
+    }
+    fn known_hosts(&self) -> Option<&[String]> {
+        let (spec, hosts) = self.remote_hosts.as_ref()?;
+        (*spec == self.spec()).then_some(hosts.as_slice())
+    }
+    /// The user's own model server ("Ollama") when only this app's guess says
+    /// that it runs on this PC: the brain has not told where it is.
+    pub fn guessed_server(&self) -> Option<&'static str> {
+        let guess = self.known_hosts().is_none() && recipient(&self.spec(), &env_base_url).is_none();
+        self_hosted_label(&self.spec()).filter(|_| guess)
     }
     pub fn new_recipients(&self) -> Vec<String> {
         let ok = self.accepted.clone().unwrap_or_default();
@@ -381,6 +403,7 @@ mod tests {
     fn a_window_cannot_give_consent_or_turn_drive_on_by_itself() {
         let mut s = Settings::default();
         assert!(!s.set("accepted", &json!(["Google"])) && !s.set("onboarded", &json!(true)));
+        assert!(!s.set("remote_hosts", &json!(["ollama:x", []])));
         assert!(!s.set("nonsense", &json!(1)) && !s.set("private", &json!("yes")));
         s.set("mode", &json!("drive"));
         assert_eq!(s.mode, "dry-run");
@@ -412,6 +435,27 @@ mod tests {
         assert!(s.consented());
         s.pick_provider("OpenRouter");
         assert!(!s.consented());
+    }
+
+    #[test]
+    fn a_model_server_on_another_computer_needs_its_own_yes() {
+        let mut s = Settings {
+            accepted: Some(vec![]),
+            ..Settings::default()
+        };
+        s.pick_provider("Local");
+        assert_eq!(s.guessed_server(), Some("Ollama"), "the brain has not said");
+        assert!(s.consented());
+        s.remote_hosts = Some((s.spec(), vec![]));
+        assert!(s.consented() && s.guessed_server().is_none(), "it checked: on this PC");
+        s.remote_hosts = Some((s.spec(), vec!["gateway.example".into()]));
+        assert_eq!(s.new_recipients(), ["your own server at gateway.example"]);
+        s.accepted = Some(s.recipients());
+        assert!(s.consented());
+        s.remote_hosts = Some((s.spec(), vec!["other.example".into()]));
+        assert!(!s.consented(), "a new host asks again");
+        s.model = "another".into();
+        assert_eq!(s.guessed_server(), Some("Ollama"), "said for another model only");
     }
 
     #[test]

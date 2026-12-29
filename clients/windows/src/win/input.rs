@@ -339,6 +339,12 @@ impl Input for WinInput {
         "win32"
     }
 
+    /// `drive` checks the window under each point and the focused one
+    /// (`keys::require_on_target`).
+    fn confines_drive(&self) -> bool {
+        true
+    }
+
     fn post(
         &mut self,
         events: &[PlannedEvent],

@@ -6,8 +6,12 @@
 //! a hosted safety check) asks again. Everything staying on this computer
 //! still needs the first yes.
 //!
-//! `--fake` runs send the fixture frame, never this computer's screen, and do
-//! not ask.
+//! A brain that did not prove the owner token (`--use-running-brain`) is asked
+//! about on every run: what it says about itself proves nothing, so neither an
+//! earlier yes nor `--yes` counts for it, and its yes is not kept.
+//!
+//! `--fake` runs send the fixture frame, never this computer's screen, and ask
+//! only about a brain that is not verified.
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, IsTerminal, Write};
@@ -32,6 +36,9 @@ pub struct Gate {
     ask: Ask,
     /// What is shared and how to stop, printed once the user said yes.
     sharing: Option<String>,
+    /// What this client could not tell about the recipients
+    /// (`disclosure::unconfirmed`), said in the question.
+    note: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -46,6 +53,7 @@ impl Gate {
             yes,
             ask,
             sharing: None,
+            note: None,
         }
     }
 
@@ -54,6 +62,11 @@ impl Gate {
     pub fn sharing(mut self, line: String) -> Self {
         self.sharing = Some(line);
         self
+    }
+
+    /// Say `note` in the question.
+    pub fn set_note(&mut self, note: Option<String>) {
+        self.note = note;
     }
 
     /// The gate of a real run in a terminal: `~/.airborne/client-consent.json`,
@@ -91,6 +104,7 @@ impl Gate {
             output_sharing(&self.sharing, output);
             return Ok(());
         }
+        let note = self.note.as_ref().map(|n| format!(" {n}")).unwrap_or_default();
         let whom = if recipients.is_empty() {
             "the brain on this computer; it names no hosted service".to_string()
         } else {
@@ -110,7 +124,7 @@ impl Gate {
             };
             let question = format!(
                 "Airborne sends your screen, the text you type and the text of the app you use to {whom}, \
-                 while this run lasts.{changed} No screen is sent before you accept. \
+                 while this run lasts.{changed}{note} No screen is sent before you accept. \
                  Press Enter to accept, or type n and Enter to stop: "
             );
             let answer = (self.ask)(&question);
@@ -134,6 +148,44 @@ impl Gate {
         self.remember(accepted)?;
         output_sharing(&self.sharing, output);
         Ok(())
+    }
+
+    /// The question for a brain at `brain` that Airborne did not start and
+    /// that proved nothing. Always asked; only a typed yes accepts, and it is
+    /// for this run alone.
+    pub fn check_unverified(
+        &mut self,
+        brain: &str,
+        recipients: &[String],
+        output: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        let whom = if recipients.is_empty() {
+            "It names no one it passes this on to".to_string()
+        } else {
+            format!("It says it passes this on to {}", recipients.join(", "))
+        };
+        let note = self.note.as_ref().map(|n| format!(" {n}")).unwrap_or_default();
+        let question = format!(
+            "WARNING: the brain at {brain} was not started by Airborne and could not be verified. Another program \
+             may be answering there. If you accept, Airborne sends it your screen, the text you type and the text of \
+             the app you use, while this run lasts. {whom}; Airborne cannot check that.{note} No screen and no \
+             request is sent before you accept. Type yes and Enter to accept, or only Enter to stop: "
+        );
+        match (self.ask)(&question) {
+            None => Err(format!(
+                "no screen sent: the brain at {brain} was not started by Airborne and could not be verified, so it \
+                 needs your yes on every run, and no one could answer (no terminal). --yes does not cover it. Run it \
+                 in a terminal, or let Airborne start its own brain."
+            )),
+            Some(a) if matches!(a.trim().to_ascii_lowercase().as_str(), "y" | "yes") => {
+                output(format!(
+                    "consent: accepted for this run only, for the unverified brain at {brain}"
+                ));
+                output_sharing(&self.sharing, output);
+                Ok(())
+            }
+            Some(_) => Err("no screen sent: you did not accept".into()),
+        }
     }
 }
 
@@ -290,6 +342,58 @@ mod tests {
         let (mut g, asked) = gate(&path, false, &[]);
         g.check(&names(&["Google"]), &mut |_| {}).unwrap();
         assert!(asked.borrow().is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_unverified_brain_is_asked_about_every_time_and_its_yes_is_not_kept() {
+        let d = dir("unverified");
+        let path = d.join(FILE);
+        let url = "ws://127.0.0.1:8765/v1/session";
+        let google = names(&["Google"]);
+        // Accepted before, and --yes: neither counts.
+        let (mut g, _) = gate(&path, true, &[]);
+        g.check(&google, &mut |_| {}).unwrap();
+        let kept = std::fs::read_to_string(&path).unwrap();
+        let (mut g, asked) = gate(&path, true, &[None, Some("\n"), Some("n"), Some("yes\n"), Some("Y")]);
+        let err = g.check_unverified(url, &google, &mut |_| {}).unwrap_err();
+        assert!(
+            err.contains("no terminal") && err.contains("--yes does not cover it"),
+            "{err}"
+        );
+        for _ in 0..2 {
+            let err = g.check_unverified(url, &google, &mut |_| {}).unwrap_err();
+            assert_eq!(err, "no screen sent: you did not accept", "Enter alone is no yes here");
+        }
+        let mut out = Vec::new();
+        g.check_unverified(url, &names(&["OpenAI"]), &mut |l| out.push(l))
+            .unwrap();
+        g.check_unverified(url, &[], &mut |l| out.push(l)).unwrap();
+        assert_eq!(asked.borrow().len(), 5);
+        let q = &asked.borrow()[3];
+        assert!(
+            q.contains("was not started by Airborne and could not be verified") && q.contains("on to OpenAI"),
+            "{q}"
+        );
+        assert!(out[0].contains("this run only"), "{out:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), kept, "nothing new is kept");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_new_remote_host_asks_again_and_the_note_is_in_the_question() {
+        let d = dir("hosts");
+        let path = d.join(FILE);
+        let (mut g, asked) = gate(&path, false, &[Some(""), Some(""), None]);
+        g.set_note(Some("The brain uses Ollama and did not say on which computer.".into()));
+        g.check(&[], &mut |_| {}).unwrap();
+        assert!(asked.borrow()[0].contains("did not say on which computer"));
+        g.set_note(None);
+        g.check(&names(&["your own server at a.example"]), &mut |_| {}).unwrap();
+        g.check(&names(&["your own server at a.example"]), &mut |_| {}).unwrap();
+        assert_eq!(asked.borrow().len(), 2, "the same host is covered");
+        assert!(g.check(&names(&["your own server at b.example"]), &mut |_| {}).is_err());
+        assert!(asked.borrow()[2].contains("your own server at b.example is new"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

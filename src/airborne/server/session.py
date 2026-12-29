@@ -525,6 +525,10 @@ class Session:
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.
             voice_local=voice_stays_local(self.cfg),
+            # Self-hosted model servers that are not on this computer: only
+            # the brain knows their addresses, and the app must not say such
+            # a model stays here.
+            remote_hosts=egress.remote_hosts(self.cfg),
             **({"routines": True} if "routines" in self.capabilities else {}),
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
@@ -1167,6 +1171,8 @@ class Session:
         except Exception:
             self.mode = previous
             raise
+        # Only the user's own words may name a site a link opens without asking.
+        b.user_request = user
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
@@ -1276,6 +1282,7 @@ class Session:
                                 raise ValueError("capture stopped")
                             hint = routines.handoff(b, routine)
                             b = self.planning = self.brain(planning=True)
+                            b.user_request = t.id in self.user_tasks
                             b.hints.append(hint)
                             b.private_hints.append(hint)
                             result = await b.run(routine.request)
@@ -1389,6 +1396,10 @@ class Session:
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
                 b = self.brain(decider=decider, model=NoModel())
+                # The lines come from the user's own words and pointer, with
+                # no model in between: nothing on screen chose the click
+                # point or the link.
+                b.gate.own_lines = True
                 # Frames held by the app: the newest is from before the hold.
                 if (why := await b._wait_frames()) is not None:
                     raise instant.InstantError(f"Nothing was done: the app stopped sending the screen ({why}).")
@@ -1629,8 +1640,10 @@ class Session:
         finally:
             self.acting, self.acting_owner = False, None
 
-    async def live_act(self, lines):
+    async def live_act(self, lines, targets=None):
         """Live tool `act`: the same path as MCP act (safety gate, modes).
+        `targets`: the named element a line's point was resolved from, by
+        line (`SessionBrain.raw`).
 
         Takes the one acting turn before the first await. Otherwise a typed
         task, an instant command, or `task` delegate can start while this
@@ -1648,7 +1661,7 @@ class Session:
                 return [self.held_message()]
             await self.fresh()
             try:
-                return await self.brain().raw(lines)
+                return await self.brain().raw(lines, targets)
             finally:
                 await self.label("Listening")
 

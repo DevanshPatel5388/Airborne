@@ -119,6 +119,10 @@ pub trait Accessibility {
 pub trait Input {
     /// `input_backend` in session.create.
     fn name(&self) -> &'static str;
+    /// Does Drive input stay inside `target` when one is given: every event
+    /// that would land in another app is refused? No default, so each backend
+    /// has to answer; false refuses Drive in Private mode.
+    fn confines_drive(&self) -> bool;
     /// Post events. Background mode delivers to `target` only (no pointer
     /// takeover); drive mode posts system input. Returns `observed.via`.
     fn post(

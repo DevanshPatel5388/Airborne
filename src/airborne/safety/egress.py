@@ -13,9 +13,15 @@ the user's own configuration instead of taking the caller's word:
   config.CWD_CONFIG_UNTRUSTED). An entry without a model (`openrouter`)
   allows any model of that vendor, and `*` allows any spec (the user opts
   out of the check);
-- local ones that send nothing off this computer: the offline deciders, the
-  scripted `fake` provider, and self-hosted servers (Ollama, LM Studio,
-  vLLM, OpenAI-compatible, Nemotron) whose configured address is loopback.
+- local ones that send nothing off this computer: the scripted `fake`
+  provider, and self-hosted servers (Ollama, LM Studio, vLLM,
+  OpenAI-compatible, Nemotron) whose configured address is loopback.
+
+A decider is also the safety check, so "sends nothing" is not enough for it:
+a caller may not pick a weaker one than the user runs. The offline keyword
+check (`local`) is allowed only when the user's own decider is that check or
+the user listed it, and the test stub `fake`, which scores everything as no
+risk, only when the user configured or listed it.
 
 Anything else is refused with a ValueError that says what is allowed. It is
 never replaced by another backend.
@@ -120,6 +126,29 @@ def keep_unnamed_local(cfg: Config, why: str, voice_hint: str = "--stt parakeet:
     return notes
 
 
+def remote_hosts(cfg: Config) -> list[str]:
+    """Hosts off this computer that the brain's self-hosted model servers
+    (planner, safety check, speech-to-text) are configured at, for
+    `session.created.remote_hosts`: lowercase host names, at most 8. A
+    client cannot know them (the addresses are in the brain's config), and
+    without them it says a model on a remote gateway stays on this computer."""
+    hosts: list[str] = []
+    for spec in (cfg.provider, cfg.decider, cfg.stt):
+        vendor, rest = split_spec(spec if isinstance(spec, str) else "")
+        if vendor == "structured":  # structured:<provider spec>
+            vendor = split_spec(rest)[0]
+        if vendor not in SELF_HOSTED:
+            continue
+        url = cfg.base_url_unchecked(vendor)
+        try:
+            host = (urlsplit(url).hostname or "").lower().rstrip(".")
+        except ValueError:
+            host = ""
+        if host and not _is_loopback(host) and host not in hosts and len(host) <= 253:
+            hosts.append(host)
+    return hosts[:8]
+
+
 def _same(spec: str, allowed: str) -> bool:
     if allowed.strip() == "*":
         return True
@@ -139,13 +168,36 @@ def configured(kind: str, cfg: Config) -> list[str]:
     return [cfg.provider, *cfg.allowed_providers]
 
 
+# The offline keyword check under its three names: the same strength.
+KEYWORD_DECIDERS = OFFLINE_DECIDERS - {"fake"}
+
+
+def weakens(spec: str, cfg: Config) -> bool:
+    """True when decider `spec` checks less than the one the user runs: the
+    test stub (also behind `structured:fake:...`), or the offline keyword
+    check in place of a decider that is not it."""
+    vendor, rest = split_spec(spec)
+    if vendor == "fake" or (vendor == "structured" and split_spec(rest)[0] in OFFLINE_PROVIDERS):
+        return True
+    return vendor in KEYWORD_DECIDERS and split_spec(cfg.decider)[0] not in KEYWORD_DECIDERS
+
+
 def check(kind: str, spec: object, cfg: Config) -> str:
-    """`spec` if the user configured it or it is local, else ValueError."""
+    """`spec` if the user configured it or it is local, else ValueError. A
+    local decider that would weaken the safety check is not enough: the user
+    must have configured or listed it (`weakens`)."""
     if not isinstance(spec, str) or not spec.strip() or len(spec) > 256:
         raise ValueError(f"invalid {kind}")
     spec = spec.strip()
     allowed = [s for s in configured(kind, cfg) if isinstance(s, str) and s.strip()]
-    if any(_same(spec, a) for a in allowed) or is_local(kind, spec, cfg):
+    if any(_same(spec, a) for a in allowed):
+        return spec
+    if kind == "decider" and weakens(spec, cfg):
+        raise ValueError(
+            f"decider {spec!r} is not allowed: it would weaken the safety check you run ({cfg.decider!r}). "
+            "A caller can choose only a decider you configured or listed in allowed_deciders"
+        )
+    if is_local(kind, spec, cfg):
         return spec
     setting = "allowed_deciders" if kind == "decider" else "allowed_providers"
     raise ValueError(

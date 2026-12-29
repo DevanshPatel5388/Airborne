@@ -81,6 +81,7 @@ final class FakeRecognizer: OnDeviceRecognizer {
         cfg.captureEnabled = false
         cfg.onDeviceSpeech = r
         let s = ClientSession(config: cfg, overlay: OverlayController())
+        s.brainVerified = true  // as after session.created
         var sent: [Envelope] = []
         var errors: [ErrorEvent] = []
         s.connection.sentTap = { sent.append($0) }

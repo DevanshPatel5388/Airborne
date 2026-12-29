@@ -103,6 +103,7 @@ final class FakeInputs: AudioInputListing {
         config.mode = .dryRun
         config.flyToTargets = false
         let s = ClientSession(config: config)
+        s.brainVerified = true  // as after session.created
         var sent: [Envelope] = []
         s.connection.sentTap = { sent.append($0) }
 
@@ -130,6 +131,7 @@ final class FakeInputs: AudioInputListing {
 
     @Test func historyReplayIsSentAsAReplayAndNeverRemembered() throws {
         let s = ClientSession(config: SessionConfig())
+        s.brainVerified = true  // as after session.created
         var sent: [Envelope] = []
         s.connection.sentTap = { sent.append($0) }
         s.sendText("summarize this page")
@@ -145,6 +147,7 @@ final class FakeInputs: AudioInputListing {
 
     @Test func memoryGoesToTheBrainAsOneEvent() throws {
         let s = ClientSession(config: SessionConfig())
+        s.brainVerified = true  // as after session.created
         var sent: [Envelope] = []
         s.connection.sentTap = { sent.append($0) }
         s.setMemory("Recent tasks (newest first): open mail")

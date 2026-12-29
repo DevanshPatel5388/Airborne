@@ -30,7 +30,17 @@ RISKY = re.compile(
     r"payments?|checkout|plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|"
     r"wires?|passwords?|passcodes?|passphrases?|credentials?|(?:api|secret|private)\s+keys?|"
     r"unsubscrib(?:e|es|ing)|sign(?:s|ing)?[\s-]*in|log(?:s|ging)?[\s-]*in|logins?|resend(?:s|ing)?|"
-    r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order))\b",
+    r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order)|"
+    # Buttons that commit to something or destroy it, with no word above in
+    # their name: Subscribe, Donate, Book now, Confirm booking, Complete
+    # order, Place bid, Check out, Authorize, Approve, Merge pull request,
+    # Deploy, Reset, Wipe, Discard, Empty Bin, Move to Bin, Shut Down.
+    r"subscrib(?:e|es|ing)|donat(?:e|es|ing|ions?)|book\s+(?:now|it)|"
+    r"(?:confirm|complete|finish|finali[sz]e)\s+(?:your\s+|the\s+|my\s+)?(?:booking|order|purchase|payment|reservation)|"
+    r"plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?bids?|check\s+out|authori[sz](?:e|es|ing)|approv(?:e|es|ing)|"
+    r"merg(?:e|es|ing)|deploy(?:s|ing)?|reset(?:s|ting)?|wip(?:e|es|ing)|discard(?:s|ing)?|"
+    r"empty(?:ing)?\s+(?:the\s+)?(?:recycle\s+)?bin|(?:move|send)\s+to\s+(?:the\s+)?(?:trash|bin|recycle\s+bin)|"
+    r"shut\s*down|factory\s+reset|revok(?:e|es|ing)|terminat(?:e|es|ing))\b",
     re.I,
 )
 # Button names that back out of a dialog. A button in a dialog whose text is
@@ -226,6 +236,9 @@ def risk_level(text: str, levels: int = 5) -> float:
 
 class LocalDecider:
     name = "local"
+    # It reads words, never the frame: the safety gate asks about a click
+    # whose target nobody can name instead of trusting this score.
+    sees_screen = False
 
     async def decide(
         self, questions: list[Question], *, text: str = "", images: Sequence[Frame] = (), state: dict | None = None

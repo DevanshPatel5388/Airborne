@@ -197,7 +197,13 @@ import Testing
         #expect(BrainLaunch.Voice.staysLocal(brainReported: new.voice_local))
         let old = try JSONDecoder().decode(SessionCreated.self, from: Data(#"{"session":"s","brain":"b"}"#.utf8))
         #expect(old.voice_local == nil && !BrainLaunch.Voice.staysLocal(brainReported: old.voice_local))
-
+        // The self-hosted servers off this Mac come the same way.
+        #expect(new.remote_hosts == nil && old.remote_hosts == nil)
+        let hosts = try JSONDecoder().decode(SessionCreated.self,
+                                             from: Data(#"{"session":"s","brain":"b","remote_hosts":["gpu-box.lan"]}"#.utf8))
+        #expect(hosts.remote_hosts == ["gpu-box.lan"])
+        let none = try JSONDecoder().decode(SessionCreated.self, from: Data(#"{"session":"s","brain":"b","remote_hosts":[]}"#.utf8))
+        #expect(none.remote_hosts?.isEmpty == true)
     }
 
     @Test func passesTheSpeechToTextChoice() throws {

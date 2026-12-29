@@ -3,6 +3,7 @@
 //! ```text
 //! airborne-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
 //!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N]
+//!                  [--use-running-brain]
 //! ```
 //!
 //! Dry-run is the default. `--fake` uses the fake backends (fixture frame,
@@ -33,6 +34,9 @@ pub struct Args {
     /// Accept the recipients the run names without being asked (real runs
     /// ask in the terminal before the first frame).
     pub yes: bool,
+    /// Use a brain this launch did not start and that cannot prove what it
+    /// is. Without it such a brain is refused; with it a run asks every time.
+    pub use_running_brain: bool,
     /// Required with `--mode drive`. Drive moves the real mouse and keyboard.
     pub allow_drive: bool,
     /// `deny` (default), `ask`, or `approve`.
@@ -48,6 +52,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         fake: false,
         seconds: 30,
         yes: false,
+        use_running_brain: false,
         allow_drive: false,
         confirm: "deny".into(),
     };
@@ -62,6 +67,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
+            "--use-running-brain" => a.use_running_brain = true,
             "--allow-drive" => a.allow_drive = true,
             "--confirm" => a.confirm = value()?,
             "--help" | "-h" => return Err(USAGE.into()),
@@ -93,7 +99,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--allow-drive] [--confirm deny|ask|approve]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--use-running-brain] [--allow-drive] [--confirm deny|ask|approve]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -110,9 +116,18 @@ pub const NO_SCREEN_SENT: &str = "connected, no screen sent (no --text: connecti
 /// gave it, so it cannot prove what it is.
 pub const NOT_VERIFIED: &str = "brain not verified: this launch did not start the brain";
 
+/// Why a run stops at a brain it cannot verify, without `--use-running-brain`.
+fn refuse_unverified(brain: &str) -> String {
+    format!(
+        "{NOT_VERIFIED} at {brain}, and another program may be answering there, so no screen and no request was \
+         sent. If you started this brain yourself, add --use-running-brain. If not, close the program that uses \
+         that port and start Airborne again"
+    )
+}
+
 /// The binaries' exit code for a run: 0 when the task finished (or there was
 /// no task, only a connection check), 3 when another Airborne's brain refused
-/// the run, 1 with the reason on stderr otherwise.
+/// the run, 4 when the brain is not verified, 1 with the reason on stderr otherwise.
 /// Lines already went to stdout, so a failed task still shows its results.
 pub fn exit_code(result: Result<(), String>) -> i32 {
     match result {
@@ -121,6 +136,8 @@ pub fn exit_code(result: Result<(), String>) -> i32 {
             eprintln!("error: {e}");
             if e.starts_with(ANOTHER_AIRBORNE) {
                 ANOTHER_AIRBORNE_EXIT
+            } else if e.starts_with(NOT_VERIFIED) {
+                NOT_VERIFIED_EXIT
             } else {
                 1
             }
@@ -132,6 +149,10 @@ pub fn exit_code(result: Result<(), String>) -> i32 {
 /// menu entry tells the user to close that Airborne instead of starting a
 /// second brain that cannot get the port.
 pub const ANOTHER_AIRBORNE_EXIT: i32 = 3;
+
+/// The exit code when something answers that this launch did not start: the
+/// Start menu entry says so instead of starting a brain on a port in use.
+pub const NOT_VERIFIED_EXIT: i32 = 4;
 
 pub fn main(client_name: &str, real: fn() -> Result<Backends, String>) -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -153,10 +174,7 @@ pub fn main(client_name: &str, real: fn() -> Result<Backends, String>) -> i32 {
             }
         }
     };
-    let mut hooks = RunHooks::fake();
-    if !a.fake {
-        hooks.consent = Some(consent::Gate::terminal(a.yes));
-    }
+    let hooks = RunHooks::fake_in_terminal(&a);
     exit_code(run_with_output(client_name, &a, backends, hooks, |line| {
         println!("{line}")
     }))
@@ -171,8 +189,9 @@ pub struct RunHooks {
     /// between brain messages and before every command (Esc twice stops
     /// everything, other input takes over).
     pub user_events: UserMonitor,
-    /// The consent step before the first frame. None only for `--fake`
-    /// runs, which send the fixture frame, never this computer's screen.
+    /// The consent step before the first frame. `--fake` runs send the
+    /// fixture frame, never this computer's screen, and use it only for a
+    /// brain that is not verified. None only in tests: nobody is asked.
     pub consent: Option<consent::Gate>,
     /// The owner token of the brain this run started itself (Windows starts
     /// the bundled brain). None: the token a launcher put in the environment
@@ -181,8 +200,16 @@ pub struct RunHooks {
 }
 
 impl RunHooks {
-    /// The hooks of a `--fake` run: the fake target, no user input, no
-    /// consent step.
+    /// The fake hooks with the consent step in the terminal.
+    pub fn fake_in_terminal(a: &Args) -> Self {
+        RunHooks {
+            consent: Some(consent::Gate::terminal(a.yes)),
+            ..RunHooks::fake()
+        }
+    }
+
+    /// The hooks of a `--fake` run in tests: the fake target, no user input,
+    /// no consent step.
     pub fn fake() -> Self {
         RunHooks {
             target: FAKE_TARGET,
@@ -222,7 +249,8 @@ pub fn run_with_output(
     }
     let mut cfg = ClientConfig::new(client_name);
     // A brain this launch started proves its token before anything is sent
-    // (Session::start fails otherwise); any other brain is named unverified.
+    // (Client::start fails otherwise); any other brain is refused below, or
+    // named unverified and asked about with --use-running-brain.
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
@@ -232,7 +260,8 @@ pub fn run_with_output(
         "approve" => crate::safety::ConfirmPolicy::Approve,
         _ => crate::safety::ConfirmPolicy::Deny,
     };
-    if let Some(name) = &a.private {
+    // A brain that is refused below does not hear the app's name either.
+    if let Some(name) = a.private.as_ref().filter(|_| verified || a.use_running_brain) {
         // Select once. Capture still checks the bound instance on every frame.
         let display = if cfg.platform.as_deref() == Some("windows") {
             match backends.capture.displays().as_slice() {
@@ -254,7 +283,14 @@ pub fn run_with_output(
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
     let created = c.start(Duration::from_secs(5))?;
-    output(format!("session {} with {}", created.session, created.brain));
+    if !verified && !a.use_running_brain {
+        return Err(refuse_unverified(&a.brain));
+    }
+    output(format!(
+        "session {} with {}",
+        disclosure::shown(&created.session),
+        disclosure::shown(&created.brain)
+    ));
     if verified {
         output("brain verified: it is the brain this launch started".into());
     } else {
@@ -269,12 +305,19 @@ pub fn run_with_output(
         output(NO_SCREEN_SENT.into());
         return Ok(());
     };
-    // Real runs: the user accepts the recipients before the first frame.
-    if let Some(gate) = &mut hooks.consent {
+    // Real runs: the user accepts the recipients before the first frame. A
+    // brain that is not verified is asked about on every run, fake ones too:
+    // the request itself goes to it.
+    if let Some(gate) = hooks.consent.as_mut().filter(|_| !a.fake || !verified) {
         // A brain on another machine receives the screen itself.
         let mut recipients = disclosure::recipients(&created, &disclosure::env_base_url);
         recipients.extend(disclosure::brain_recipient(&a.brain));
-        gate.check(&recipients, &mut output)?;
+        gate.set_note(disclosure::unconfirmed(&created, &disclosure::env_base_url));
+        if verified {
+            gate.check(&recipients, &mut output)?;
+        } else {
+            gate.check_unverified(&a.brain, &recipients, &mut output)?;
+        }
     }
     let sent = c.capture_once()?;
     for line in log_lines("capture", c.log.drain(..)) {
@@ -465,54 +508,55 @@ mod tests {
         use crate::transport::{Incoming, mem_pair};
         use serde_json::{Value, json};
 
-        let token = "k".repeat(64);
-        let (transport, mut brain) = mem_pair();
-        let brain_token = token.clone();
-        let brain_side = std::thread::spawn(move || {
-            let Ok(Some(Incoming::Text(create))) = brain.recv(Duration::from_secs(5)) else {
-                panic!("no session.create");
-            };
-            let create: Value = serde_json::from_str(&create).unwrap();
-            let nonce = create["data"]["owner_nonce"].as_str().unwrap().to_string();
-            // Before session.created: a click, an element query and a
-            // confirmation. A brain that is not ours must not get any of them run.
-            let click = json!({"cmds": [{"cmd_id": "c_1", "line": "click 10 10", "mode": "background"}]});
-            brain
-                .send_text(encode(ev::COMMANDS, Some("s_1"), 0.0, 1, &click))
-                .unwrap();
-            let query = json!({"query_id": "q_1"});
-            brain
-                .send_text(encode(ev::AX_QUERY, Some("s_1"), 0.0, 2, &query))
-                .unwrap();
-            let confirm = json!({"confirm_id": "k_1", "summary": "send it", "countdown_s": 5.0});
-            brain
-                .send_text(encode(ev::CONFIRM_REQUEST, Some("s_1"), 0.0, 3, &confirm))
-                .unwrap();
-            let proof = owner::proof(&brain_token, owner::Role::Brain, &nonce);
-            let created = json!({"session": "s_1", "brain": "test", "owner_proof": proof});
-            brain
-                .send_text(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 4, &created))
-                .unwrap();
-            // Everything the client sent after its session.create.
-            let mut sent = Vec::new();
-            while let Ok(Some(Incoming::Text(t))) = brain.recv(Duration::from_millis(300)) {
-                sent.push(t);
-            }
-            sent
-        });
-        let (backends, h) = fakes::backends(Some(FAKE_TARGET));
-        let mut cfg = ClientConfig::new("test");
-        cfg.owner_token = Some(token);
-        cfg.mode = Mode::Background;
-        cfg.confirm = crate::safety::ConfirmPolicy::Approve;
-        let mut c = Client::new(cfg, transport, backends);
-        let created = c.start(Duration::from_secs(5)).unwrap();
-        assert_eq!(created.session, "s_1");
-        drop(c);
-        let sent = brain_side.join().unwrap();
-        assert!(sent.is_empty(), "nothing went back to the brain: {sent:?}");
-        assert!(h.posted.borrow().is_empty(), "no input was posted");
-        assert!(h.ax_reads.borrow().is_empty(), "no element table was read");
+        for token in [Some("k".repeat(64)), None] {
+            let (transport, mut brain) = mem_pair();
+            let brain_token = token.clone();
+            let brain_side = std::thread::spawn(move || {
+                let Ok(Some(Incoming::Text(create))) = brain.recv(Duration::from_secs(5)) else {
+                    panic!("no session.create");
+                };
+                let create: Value = serde_json::from_str(&create).unwrap();
+                let nonce = create["data"]["owner_nonce"].as_str().unwrap_or_default().to_string();
+                // Before session.created: a click, an element query and a
+                // confirmation. A brain that is not ours must not get any of them run.
+                let click = json!({"cmds": [{"cmd_id": "c_1", "line": "click 10 10", "mode": "background"}]});
+                brain
+                    .send_text(encode(ev::COMMANDS, Some("s_1"), 0.0, 1, &click))
+                    .unwrap();
+                let query = json!({"query_id": "q_1"});
+                brain
+                    .send_text(encode(ev::AX_QUERY, Some("s_1"), 0.0, 2, &query))
+                    .unwrap();
+                let confirm = json!({"confirm_id": "k_1", "summary": "send it", "countdown_s": 5.0});
+                brain
+                    .send_text(encode(ev::CONFIRM_REQUEST, Some("s_1"), 0.0, 3, &confirm))
+                    .unwrap();
+                let proof = brain_token.map(|t| owner::proof(&t, owner::Role::Brain, &nonce));
+                let created = json!({"session": "s_1", "brain": "test", "owner_proof": proof});
+                brain
+                    .send_text(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 4, &created))
+                    .unwrap();
+                // Everything the client sent after its session.create.
+                let mut sent = Vec::new();
+                while let Ok(Some(Incoming::Text(t))) = brain.recv(Duration::from_millis(300)) {
+                    sent.push(t);
+                }
+                sent
+            });
+            let (backends, h) = fakes::backends(Some(FAKE_TARGET));
+            let mut cfg = ClientConfig::new("test");
+            cfg.owner_token = token;
+            cfg.mode = Mode::Background;
+            cfg.confirm = crate::safety::ConfirmPolicy::Approve;
+            let mut c = Client::new(cfg, transport, backends);
+            let created = c.start(Duration::from_secs(5)).unwrap();
+            assert_eq!(created.session, "s_1");
+            drop(c);
+            let sent = brain_side.join().unwrap();
+            assert!(sent.is_empty(), "nothing went back to the brain: {sent:?}");
+            assert!(h.posted.borrow().is_empty(), "no input was posted");
+            assert!(h.ax_reads.borrow().is_empty(), "no element table was read");
+        }
     }
 
     #[test]
@@ -520,6 +564,8 @@ mod tests {
         use crate::session::ANOTHER_AIRBORNE;
         assert_eq!(exit_code(Err(ANOTHER_AIRBORNE.into())), ANOTHER_AIRBORNE_EXIT);
         assert_eq!(exit_code(Err("cannot reach the brain: refused".into())), 1);
+        assert_eq!(exit_code(Err(refuse_unverified("ws://x"))), NOT_VERIFIED_EXIT);
+        assert_eq!(exit_code(Err(crate::session::NOT_OURS.into())), 1);
     }
 
     fn s(v: &[&str]) -> Vec<String> {
@@ -530,10 +576,15 @@ mod tests {
     struct Received {
         frames: usize,
         kinds: Vec<String>,
+        /// The app name in session.create.
+        target_app: Option<String>,
     }
 
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
     /// A WebSocket brain on a free loopback port that answers
-    /// `session.created` with `created` and ends any task at once.
+    /// `session.created` with `created` and ends any task at once. It proves
+    /// [`TOKEN`] to a client that asks for the proof.
     fn stub_brain(created: serde_json::Value) -> (String, std::thread::JoinHandle<Received>) {
         use crate::protocol::{encode, ev};
         use tungstenite::Message;
@@ -547,6 +598,7 @@ mod tests {
             let mut got = Received {
                 frames: 0,
                 kinds: Vec::new(),
+                target_app: None,
             };
             while let Ok(msg) = ws.read() {
                 match msg {
@@ -555,7 +607,14 @@ mod tests {
                         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
                         let kind = v["type"].as_str().unwrap_or_default().to_string();
                         let reply = match kind.as_str() {
-                            ev::SESSION_CREATE => Some(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created)),
+                            ev::SESSION_CREATE => {
+                                let mut created = created.clone();
+                                if let Some(nonce) = v["data"]["owner_nonce"].as_str() {
+                                    created["owner_proof"] = owner::proof(TOKEN, owner::Role::Brain, nonce).into();
+                                }
+                                got.target_app = v["data"]["target_app"].as_str().map(String::from);
+                                Some(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created))
+                            }
                             ev::INPUT_TEXT_APPEND => {
                                 let task = serde_json::json!({"task_id": 1, "state": "done", "title": "t"});
                                 Some(encode(ev::TASK_UPDATED, Some("s_1"), 1.0, 2, &task))
@@ -583,8 +642,8 @@ mod tests {
         })
     }
 
-    /// The hooks of a real run, with a consent gate that answers `answers`
-    /// in order and records each question.
+    /// The hooks of a real run with a brain it started, and a consent gate
+    /// that answers `answers` in order and records each question.
     fn real_hooks(
         path: &std::path::Path,
         answers: &[Option<&str>],
@@ -602,6 +661,7 @@ mod tests {
         );
         let hooks = RunHooks {
             consent: Some(gate),
+            owner_token: Some(TOKEN.into()),
             ..RunHooks::fake()
         };
         (hooks, asked)
@@ -678,9 +738,106 @@ mod tests {
     }
 
     #[test]
-    fn yes_is_a_flag() {
-        assert!(parse_args(&s(&["--yes"])).unwrap().yes);
-        assert!(!parse_args(&s(&[])).unwrap().yes);
+    fn a_brain_that_proves_nothing_is_refused_before_anything_is_sent() {
+        // A program that took the port first, and consent saved earlier for
+        // the very company it names.
+        let path = consent_file("refused");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"accepted": ["Anthropic"]}"#).unwrap();
+        for extra in [&["--text", "hi", "--yes"][..], &["--text", "hi", "--fake"], &[]] {
+            let (url, brain) = stub_brain(anthropic_brain());
+            let mut args = s(&["--brain", &url, "--private", "Notes"]);
+            args.extend(s(extra));
+            let (mut hooks, asked) = real_hooks(&path, &[Some("yes")]);
+            hooks.owner_token = None;
+            let (backends, h) = fakes::backends(Some(FAKE_TARGET));
+            let err = run_with_output("test", &parse_args(&args).unwrap(), backends, hooks, |_| {}).unwrap_err();
+            let got = brain.join().unwrap();
+            assert!(
+                err.starts_with(NOT_VERIFIED) && err.contains("--use-running-brain"),
+                "{err}"
+            );
+            assert_eq!(got.frames, 0);
+            assert_eq!(got.kinds, [crate::protocol::ev::SESSION_CREATE], "no task text");
+            assert_eq!(got.target_app, None, "not even the app's name");
+            assert!(asked.borrow().is_empty() && *h.grabs.borrow() == 0 && h.ax_reads.borrow().is_empty());
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_running_brain_the_user_allows_is_asked_about_on_every_run() {
+        let path = consent_file("running");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let saved = r#"{"accepted": ["Anthropic"]}"#;
+        std::fs::write(&path, saved).unwrap();
+        let run = |extra: &[&str], answer: Option<&str>| {
+            let (url, brain) = stub_brain(anthropic_brain());
+            let mut args = s(&["--use-running-brain", "--brain", &url, "--text", "hi", "--seconds", "5"]);
+            args.extend(s(extra));
+            let (mut hooks, asked) = real_hooks(&path, &[answer]);
+            hooks.owner_token = None;
+            let a = parse_args(&args).unwrap();
+            let result = run_with_output("test", &a, fakes::backends(None).0, hooks, |_| {});
+            let asked = asked.borrow().clone();
+            (result, brain.join().unwrap(), asked)
+        };
+        // No terminal, Enter alone, a no: refused, with nothing sent.
+        for (extra, answer) in [
+            (&["--yes"][..], None),
+            (&["--fake"], None),
+            (&[], Some("\n")),
+            (&[], Some("n")),
+        ] {
+            let (result, got, asked) = run(extra, answer);
+            assert!(result.unwrap_err().starts_with("no screen sent"));
+            assert_eq!(got.frames, 0);
+            assert_eq!(got.kinds, [crate::protocol::ev::SESSION_CREATE]);
+            assert_eq!(asked.len(), 1, "asked although Anthropic was accepted before");
+            assert!(
+                asked[0].contains("was not started by Airborne and could not be verified"),
+                "{asked:?}"
+            );
+        }
+        for _ in 0..2 {
+            let (result, got, asked) = run(&[], Some("yes\n"));
+            result.unwrap();
+            assert!(got.frames >= 1);
+            assert_eq!(asked.len(), 1, "every run asks");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved, "the yes is not kept");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_remote_model_server_is_named_and_asked_about_before_the_first_frame() {
+        let path = consent_file("gateway");
+        let mut created = anthropic_brain();
+        created["provider"] = "ollama:qwen3-vl:4b".into();
+        created["remote_hosts"] = serde_json::json!([]);
+        let args = |url: &str| parse_args(&s(&["--brain", url, "--text", "hi", "--seconds", "5"])).unwrap();
+        let (url, brain) = stub_brain(created.clone());
+        let (hooks, _) = real_hooks(&path, &[Some("")]);
+        run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |_| {}).unwrap();
+        assert!(brain.join().unwrap().frames >= 1);
+
+        created["remote_hosts"] = serde_json::json!(["gateway.example"]);
+        let (url, brain) = stub_brain(created);
+        let (hooks, asked) = real_hooks(&path, &[None]);
+        let mut out = Vec::new();
+        run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |l| out.push(l)).unwrap_err();
+        assert_eq!(brain.join().unwrap().frames, 0);
+        assert!(asked.borrow()[0].contains("your own server at gateway.example is new"));
+        assert!(!out.iter().any(|l| l.contains("this computer")), "{out:?}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn yes_and_use_running_brain_are_flags() {
+        let a = parse_args(&s(&["--yes", "--use-running-brain"])).unwrap();
+        assert!(a.yes && a.use_running_brain);
+        let a = parse_args(&s(&[])).unwrap();
+        assert!(!a.yes && !a.use_running_brain);
     }
 
     #[test]

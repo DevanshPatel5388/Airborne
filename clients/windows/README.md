@@ -7,6 +7,7 @@ WebSocket like the macOS app does.
 ```
 airborne-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
                  [--mode dry-run|background|guide] [--private APP] [--seconds N]
+                 [--use-running-brain]
 airborne-windows --fake ...      # fake backends, any OS: nothing captured or touched
 ```
 
@@ -148,8 +149,12 @@ and `airborne-windows` both work by name in a new terminal (public #1105).
   verified" before any frame. The token never crosses the socket. If another
   program (not a Airborne brain) holds the asked port, the client starts its
   brain on the next free one, up to 10 ports on. A brain started by hand
-  (`airborne-brain.cmd`, no token) is used as it is, and the run prints
-  "brain not verified: this launch did not start the brain".
+  (`airborne-brain.cmd`, no token) is refused with "brain not verified: this
+  launch did not start the brain" and exit code 4; the Start menu entry then
+  says that something it did not start answers on the port. Add
+  `--use-running-brain` to use your own brain from a terminal: the run asks
+  every time and sends nothing of the screen or the request until you type
+  `yes` (`--yes` does not cover it).
 
 - **A second launch.** A brain started with a token serves only the
   Airborne that started it. A second Start menu launch, or
@@ -172,10 +177,11 @@ and `airborne-windows` both work by name in a new terminal (public #1105).
   saying so (public #1250). Every run then prints which hosted services the
   brain sends the screen, text or audio to, from its `session.created`, for
   example `hosted services the brain sends screen, text or audio to:
-  Anthropic (planner)`. A self-hosted server is named when its
-  `AIRBORNE_<VENDOR>_BASE_URL` in this shell is not loopback; an
-  OpenAI-compatible server without one is named as "set in the brain's
-  config". `airborne-brain.cmd` run by hand does not add the flag.
+  Anthropic (planner)`. A self-hosted server that is not on this computer is
+  named by the host the brain reports (`remote_hosts`). For an older brain that
+  does not report it, the client goes by `AIRBORNE_<VENDOR>_BASE_URL` in this
+  shell and says that this is only what it can tell; an OpenAI-compatible
+  server without that variable is named as "set in the brain's config". `airborne-brain.cmd` run by hand does not add the flag.
 
 - **What a user sees.** The installer shows the license, its progress and a
   last page that says where Airborne was installed and that it is in the

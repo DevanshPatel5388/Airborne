@@ -306,6 +306,19 @@ public enum BrainLaunch {
         return components.url
     }
 
+    /// Whether the app may talk to the brain at `url`: any host over wss://,
+    /// and only a loopback host (127.0.0.0/8, ::1, localhost) over ws://.
+    public static func linkAllowed(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(),
+              let host = components.host, !host.isEmpty else { return false }
+        return scheme == "wss" || (scheme == "ws" && Disclosure.isLoopback(host: host))
+    }
+
+    /// Shown when `linkAllowed` refuses the brain URL.
+    public static let cleartextRefusal = "Airborne does not send your screen over an unencrypted connection to another computer. "
+        + "Use wss://, or a brain on this Mac."
+
     /// Host and port when the brain URL points at this Mac (the only case the app starts a brain).
     public static func localEndpoint(_ urlString: String) -> (host: String, port: Int)? {
         guard let u = URL(string: urlString), let host = u.host?.lowercased(),

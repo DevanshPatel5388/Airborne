@@ -7,8 +7,11 @@
 //! Same rule as the app (`Disclosure.recipient`): offline checks, push to
 //! talk turned off and speech-to-text on this computer send nothing; a
 //! self-hosted server (Ollama, LM Studio, vLLM, Nemotron, OpenAI-compatible)
-//! is named only when its address is not loopback. Unlike the app, a vendor
-//! this list does not know is named by its own id rather than left out.
+//! is named only when it is not on this computer: by the hosts the brain
+//! reports (`remote_hosts`), or, from an older brain, by the address in this
+//! client's own environment, which is a guess and is worded as one. Unlike the
+//! app, a vendor this list does not know is named by its own id rather than
+//! left out.
 
 use std::net::IpAddr;
 
@@ -76,6 +79,57 @@ fn self_hosted(vendor: &str) -> Option<&'static str> {
     })
 }
 
+/// The self-hosted server a spec names ("Ollama"), through `structured:`.
+pub fn self_hosted_label(spec: &str) -> Option<&'static str> {
+    let (vendor, rest) = spec.trim().split_once(':').unwrap_or((spec.trim(), ""));
+    let vendor = vendor.trim().to_ascii_lowercase();
+    if vendor == "structured" {
+        return self_hosted_label(rest);
+    }
+    self_hosted(&vendor)
+}
+
+/// Text from the brain for the terminal: printable ASCII, cut short, so it
+/// cannot move the cursor or hide what is printed around it.
+pub fn shown(text: &str) -> String {
+    text.chars().filter(|c| matches!(c, ' '..='~')).take(100).collect()
+}
+
+/// The most `remote_hosts` entries the protocol allows, and the longest one.
+const MAX_HOSTS: usize = 8;
+const MAX_HOST_LEN: usize = 253;
+/// Named for a host that is no hostname: it still means data leaves.
+const UNREADABLE_HOST: &str = "your own server at an address Airborne could not read";
+
+/// The brain's `remote_hosts` as recipients. The strings are the brain's, so
+/// only hostnames and IP addresses are shown; anything else is dropped but
+/// still counts as a server that is not on this computer.
+pub fn remote_servers(hosts: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (i, host) in hosts.iter().take(MAX_HOSTS + 1).enumerate() {
+        let host = host.to_ascii_lowercase();
+        let plain = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_');
+        let ok = i < MAX_HOSTS
+            && (1..=MAX_HOST_LEN).contains(&host.len())
+            && (host.bytes().all(plain) || host.parse::<IpAddr>().is_ok());
+        let name = if ok {
+            format!("your own server at {host}")
+        } else {
+            UNREADABLE_HOST.into()
+        };
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// The `base_url` of a brain that reported `remote_hosts`: servers elsewhere
+/// are in that list, so every other self-hosted one is on this computer.
+pub fn on_this_computer(_vendor: &str) -> Option<String> {
+    Some("localhost".into())
+}
+
 /// The host of `url`, without scheme, credentials, port or IPv6 brackets.
 fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
@@ -121,7 +175,13 @@ pub fn recipient(spec: &str, base_url: &dyn Fn(&str) -> Option<String>) -> Optio
         };
     }
     let Some(company) = company(&vendor) else {
-        return Some(vendor); // unknown here: say what the brain said
+        // Unknown here: say what the brain said.
+        let named: String = shown(&vendor).split_whitespace().collect();
+        return Some(if named.is_empty() {
+            "an unknown service".into()
+        } else {
+            named
+        });
     };
     match model_company(rest) {
         Some(routed) if routed != company => Some(format!("{company} ({routed} model)")),
@@ -147,11 +207,16 @@ pub fn env_base_url(vendor: &str) -> Option<String> {
 }
 
 /// Who receives what: each hosted service with the brain's jobs that send
-/// to it, in the order planner, safety check, speech-to-text.
+/// to it, in the order planner, safety check, speech-to-text. The brain does
+/// not say which job uses a remote host, so those come last with no job.
 fn recipients_with_jobs(
     created: &SessionCreated,
     base_url: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(String, Vec<&'static str>)> {
+    let base_url = match created.remote_hosts {
+        Some(_) => &on_this_computer,
+        None => base_url,
+    };
     // A job the brain did not report (an older brain) may leave the computer:
     // it is named as unknown. Speech-to-text the brain keeps here is not a job.
     let stt = if created.voice_local == Some(true) {
@@ -178,11 +243,41 @@ fn recipients_with_jobs(
             None => to.push((name, vec![job])),
         }
     }
+    let hosts = created.remote_hosts.as_deref().unwrap_or_default();
+    to.extend(remote_servers(hosts).into_iter().map(|name| (name, Vec::new())));
     to
 }
 
+/// What an older brain left open: it uses a self-hosted server and did not
+/// say where that runs, so "on this computer" is only this client's guess.
+pub fn unconfirmed(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if created.remote_hosts.is_some() {
+        return None;
+    }
+    let stt = created.stt.as_deref().filter(|_| created.voice_local != Some(true));
+    let mut names: Vec<&str> = Vec::new();
+    for spec in [created.provider.as_deref(), created.decider.as_deref(), stt]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(label) = self_hosted_label(spec)
+            && recipient(spec, base_url).is_none()
+            && !names.contains(&label)
+        {
+            names.push(label);
+        }
+    }
+    (!names.is_empty()).then(|| {
+        format!(
+            "The brain uses {} and did not say on which computer. As far as this client can tell, it is this one.",
+            names.join(" and ")
+        )
+    })
+}
+
 /// The hosted services the brain sends to, as the consent step names them.
-/// Empty when everything stays on this computer.
+/// Empty when everything stays on this computer, as far as the brain or
+/// (see [`unconfirmed`]) this client can tell.
 pub fn recipients(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     recipients_with_jobs(created, base_url)
         .into_iter()
@@ -193,13 +288,24 @@ pub fn recipients(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<St
 /// One line for the start of a run: who receives what.
 pub fn line(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<String>) -> String {
     let to = recipients_with_jobs(created, base_url);
+    let unsure = unconfirmed(created, base_url);
+    if let (true, Some(note)) = (to.is_empty(), &unsure) {
+        return format!("hosted services: none that this client can tell. {note}");
+    }
     if to.is_empty() {
         return "hosted services: none, the brain's planner, safety check and speech-to-text stay on this computer"
             .into();
     }
-    let parts: Vec<String> = to.iter().map(|(n, js)| format!("{n} ({})", js.join(", "))).collect();
+    let parts: Vec<String> = to
+        .iter()
+        .map(|(n, js)| match js.as_slice() {
+            [] => n.clone(),
+            js => format!("{n} ({})", js.join(", ")),
+        })
+        .collect();
+    let note = unsure.map(|n| format!(". {n}")).unwrap_or_default();
     format!(
-        "hosted services the brain sends screen, text or audio to: {}",
+        "hosted services the brain sends screen, text or audio to: {}{note}",
         parts.join("; ")
     )
 }
@@ -220,6 +326,7 @@ mod tests {
             decider: Some(decider.into()),
             stt: Some(stt.into()),
             voice_local: Some(voice_local),
+            remote_hosts: None,
             owner_proof: None,
         }
     }
@@ -259,7 +366,8 @@ mod tests {
         old.voice_local = None;
         assert_eq!(
             line(&old, &none),
-            "hosted services the brain sends screen, text or audio to: an unknown service (speech-to-text)"
+            "hosted services the brain sends screen, text or audio to: an unknown service (speech-to-text). \
+             The brain uses Ollama and did not say on which computer. As far as this client can tell, it is this one."
         );
         old.voice_local = Some(true);
         assert!(line(&old, &none).starts_with("hosted services: none"));
@@ -267,7 +375,8 @@ mod tests {
 
     #[test]
     fn offline_jobs_and_local_voice_are_not_named() {
-        let c = created("ollama:qwen2.5vl:7b", "local", "openai:gpt-4o-mini-transcribe", true);
+        let mut c = created("ollama:qwen2.5vl:7b", "local", "openai:gpt-4o-mini-transcribe", true);
+        c.remote_hosts = Some(vec![]);
         assert_eq!(
             line(&c, &none),
             "hosted services: none, the brain's planner, safety check and speech-to-text stay on this computer"
@@ -315,6 +424,82 @@ mod tests {
             recipient("openai-compatible:x", &none).as_deref(),
             Some("the OpenAI-compatible server set in the brain's config")
         );
+    }
+
+    #[test]
+    fn a_remote_model_server_the_brain_reports_is_a_recipient() {
+        // `[base_urls] ollama` in the brain's config: this client's environment
+        // knows nothing of it, or says loopback.
+        let lo = |_: &str| Some("http://127.0.0.1:11434".to_string());
+        let mut c = created("ollama:qwen2.5vl:7b", "local", "off", false);
+        c.remote_hosts = Some(vec!["gateway.example".into()]);
+        for env in [&none as &dyn Fn(&str) -> Option<String>, &lo] {
+            assert_eq!(recipients(&c, env), ["your own server at gateway.example"]);
+            assert_eq!(
+                line(&c, env),
+                "hosted services the brain sends screen, text or audio to: your own server at gateway.example"
+            );
+        }
+        // Next to a company, and the brain's answer replaces the guess here.
+        let lan = |_: &str| Some("http://gpu-box.lan:8000/v1".to_string());
+        c.decider = Some("openai:gpt-6-luna".into());
+        assert_eq!(recipients(&c, &lan), ["OpenAI", "your own server at gateway.example"]);
+        c.remote_hosts = Some(vec![]);
+        assert_eq!(recipients(&c, &lan), ["OpenAI"]);
+    }
+
+    #[test]
+    fn an_older_brain_with_a_self_hosted_model_is_not_said_to_stay_here() {
+        let mut c = created("structured:ollama:qwen2.5vl:7b", "local", "off", false);
+        let said = line(&c, &none);
+        assert_eq!(
+            said,
+            "hosted services: none that this client can tell. The brain uses Ollama and did not say on which \
+             computer. As far as this client can tell, it is this one."
+        );
+        c.decider = Some("openai:gpt-6-luna".into());
+        assert!(line(&c, &none).ends_with("it is this one."), "{}", line(&c, &none));
+        // Nothing to guess: no self-hosted server, or its address is known.
+        assert_eq!(unconfirmed(&created("fake:demo", "local", "off", false), &none), None);
+        let lan = |_: &str| Some("http://gpu-box.lan:8000/v1".to_string());
+        assert_eq!(unconfirmed(&c, &lan), None);
+    }
+
+    #[test]
+    fn remote_hosts_are_shown_only_as_hostnames() {
+        let hosts = |v: &[&str]| remote_servers(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            hosts(&["GPU-box.lan", "gpu-box.lan", "192.168.1.9", "fd00::9"]),
+            [
+                "your own server at gpu-box.lan",
+                "your own server at 192.168.1.9",
+                "your own server at fd00::9"
+            ]
+        );
+        // Not a hostname: never shown, but never taken for "stays here" either.
+        let long = "a".repeat(254);
+        for bad in [
+            "",
+            "x\u{1b}[2J",
+            "a b",
+            "h\u{f6}st",
+            "https://x/y",
+            "x:80",
+            long.as_str(),
+        ] {
+            assert_eq!(hosts(&[bad]), [UNREADABLE_HOST], "{bad:?}");
+        }
+        let many: Vec<String> = (0..50).map(|i| format!("h{i}")).collect();
+        let shown = remote_servers(&many);
+        assert_eq!((shown.len(), shown[8].as_str()), (9, UNREADABLE_HOST));
+        assert!(remote_servers(&[]).is_empty());
+    }
+
+    #[test]
+    fn text_from_the_brain_cannot_carry_terminal_codes() {
+        assert_eq!(recipient("evil\u{1b}[2J\nx:model", &none).as_deref(), Some("evil[2jx"));
+        assert_eq!(recipient("\u{1b}:m", &none).as_deref(), Some("an unknown service"));
+        assert_eq!(shown("a\r\u{1b}[1Ab"), "a[1Ab");
     }
 
     #[test]

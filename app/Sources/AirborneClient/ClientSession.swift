@@ -13,6 +13,10 @@ public struct SessionConfig {
     /// before anything else leaves the app. nil for any other brain: there
     /// the brain's own settings decide and this client can only be stricter.
     public var ownerToken: String?
+    /// Tell the brain to refuse tasks, screen reads and input from other
+    /// programs (the `agents.off` capability). The app sets it unless the user
+    /// turned on Settings > Agents; airborne-client leaves its session open to them.
+    public var refuseOtherAgents = false
     public var targetApp: String?
     /// `screen` (default): stream the whole display. `app`: Private mode.
     public var captureMode: CaptureMode = .defaultMode
@@ -189,10 +193,10 @@ public final class ClientSession {
     /// The owner proof the brain must send back (nil: no owner token, any brain).
     var expectedBrainProof: String?
     /// Events, frames, audio and state may go to the brain, and its events
-    /// run. With an owner token only once the brain proved it; a brain the
-    /// user chose (no token) as before, though capture still waits for
-    /// session.created.
-    var mayTalk: Bool { brainVerified || config.ownerToken == nil }
+    /// run: only after session.created, for any brain. The app compares the
+    /// recipients it reports with the user's consent right then, before
+    /// anything else is handled.
+    var mayTalk: Bool { brainVerified }
 
     /// Speaks `say` lines; nil = silent. Replaceable (tests use a fake).
     public var speaker: SpeechEngine?
@@ -266,12 +270,18 @@ public final class ClientSession {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
         }
+        if config.refuseOtherAgents { c.append("agents.off") }
         return c
     }
 
     // MARK: - Lifecycle
 
     public func start() {
+        // Never a cleartext link to another computer (airborne-client too).
+        guard BrainLaunch.linkAllowed(config.brainURL) else {
+            events.disconnected(BrainLaunch.cleartextRefusal)
+            return
+        }
         KeyboardLayout.shared.warmUp()
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onEvent = { [weak self] in self?.handle($0) }
@@ -890,8 +900,8 @@ public final class ClientSession {
     // MARK: - Incoming
 
     func handle(_ env: Envelope) {
-        // Before the brain is verified only session.created counts: no
-        // command, AX query or confirmation from it runs.
+        // Before session.created (and the owner proof, where one is expected)
+        // nothing else counts: no command, AX query or confirmation runs.
         guard mayTalk || env.type == EventType.sessionCreated else { return }
         switch env.type {
         case EventType.sessionCreated:
