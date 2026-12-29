@@ -3,7 +3,8 @@
 #
 #   Airborne.AppImage [client flags]   start the brain on 127.0.0.1:8765 if
 #                                      none is running, then the client. A
-#                                      brain that already runs is refused
+#                                      brain that already runs without a
+#                                      pairing token of yours is refused
 #                                      without --use-running-brain
 #   Airborne.AppImage brain [flags]    run only the brain (loopback)
 #   Airborne.AppImage client [flags]   run only the client
@@ -64,7 +65,8 @@ need_pipewire
 # Only the token made below proves a brain; never one from the environment.
 unset AIRBORNE_OWNER_TOKEN AIRBORNE_OWNER_BRAIN
 # Something already listens there, and this script did not start it: the client
-# gets no token, so it refuses it (exit 4) unless --use-running-brain is given,
+# gets no token here. It verifies a brain started by hand by the pairing token
+# in ~/.airborne, and refuses any other (exit 4) unless --use-running-brain is given,
 # and then asks before anything is sent. If it is another Airborne's
 # brain, which serves only the Airborne that started it, the client says so in
 # plain words and exits 3 (close the other Airborne first).

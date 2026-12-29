@@ -17,7 +17,7 @@ use airborne_client_core::backend::{Accessibility, AppState, AxAction};
 use airborne_client_core::hide;
 use airborne_client_core::privacy::{AxNode, TargetBinding};
 use airborne_client_core::protocol::AxElement;
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
@@ -190,24 +190,35 @@ impl WinAx {
 }
 
 impl WinAx {
-    /// The name of the text field that typing would reach.
-    fn field(&self, target: Option<TargetBinding>, front: Option<TargetBinding>) -> Option<String> {
-        let app = target.or(front)?;
+    /// The element that typing would reach.
+    fn receiver(&self, app: TargetBinding, front: Option<TargetBinding>) -> Option<IUIAutomationElement> {
         // SAFETY: reads on this thread's UIA client; the window belongs to
-        // the target (`focus_window` checks) and so does the element.
+        // the target (`focus_window` checks).
         unsafe {
-            let e = if Some(app) == front {
-                self.uia.GetFocusedElement().ok()?
+            if Some(app) == front {
+                self.uia.GetFocusedElement().ok()
             } else {
                 // Behind another app Windows reports no focused element, only
                 // the control the app would type in.
-                self.uia.ElementFromHandle(input::focus_window(app).ok()?).ok()?
-            };
+                self.uia.ElementFromHandle(input::focus_window(app).ok()?).ok()
+            }
+        }
+    }
+
+    /// The name of the text field that typing would reach, and whether it is
+    /// a password field. Its value is never read.
+    fn field(&self, target: Option<TargetBinding>, front: Option<TargetBinding>) -> Option<(String, bool)> {
+        let app = target.or(front)?;
+        let e = self.receiver(app, front)?;
+        // SAFETY: reads on this thread's UIA client.
+        unsafe {
             let class = e.CurrentClassName().map(|s| s.to_string()).unwrap_or_default();
             let ours = e.CurrentProcessId().ok()? as u32 == app.pid;
-            let secret = e.CurrentIsPassword().map_or(true, |b| b.as_bool());
-            (ours && !secret && uia::is_text_field(e.CurrentControlType().ok()?.0, &class))
-                .then(|| uia::clip_value(&e.CurrentName().map(|s| s.to_string()).unwrap_or_default()))
+            let secret = e.CurrentIsPassword().ok()?.as_bool();
+            (ours && (secret || uia::is_text_field(e.CurrentControlType().ok()?.0, &class))).then(|| {
+                let name = e.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+                (uia::clip_value(&name), secret)
+            })
         }
     }
 }
@@ -220,23 +231,40 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     }
 }
 
+/// The window in front and its app.
+fn foreground() -> (HWND, u32, Option<TargetBinding>) {
+    // SAFETY: a plain query.
+    let h = unsafe { GetForegroundWindow() };
+    let (pid, _) = probe::owner_of(h);
+    let front = probe::start_time(pid).map(|start_time| TargetBinding { pid, start_time });
+    (h, pid, front)
+}
+
 impl Accessibility for WinAx {
+    /// Whoever owns the element: a page's field may be in a process of its own.
+    fn typing_secure(&mut self, target: Option<TargetBinding>) -> Option<bool> {
+        let (_, _, front) = foreground();
+        let e = self.receiver(target.or(front)?, front)?;
+        // SAFETY: reads on this thread's UIA client.
+        unsafe { e.CurrentIsPassword().ok().map(|b| b.as_bool()) }
+    }
+
     fn state(&mut self, target: Option<TargetBinding>) -> Option<AppState> {
         let mut p = POINT::default();
         // SAFETY: plain queries with a valid out pointer.
-        let h = unsafe {
+        unsafe {
             let _ = GetCursorPos(&mut p);
-            GetForegroundWindow()
-        };
-        let (pid, _) = probe::owner_of(h);
-        let front = probe::start_time(pid).map(|start_time| TargetBinding { pid, start_time });
+        }
+        let (h, pid, front) = foreground();
         let title = probe::title(h.0 as isize);
         let safe = !hide::protected(&title, &probe::image_path(pid).unwrap_or_default(), "");
+        let (field, secure) = self.field(target, front).unzip();
         Some(AppState {
             front,
             front_name: probe::app_name(pid).filter(|_| safe),
             pointer: [p.x as f64, p.y as f64],
-            field: self.field(target, front),
+            field,
+            secure: secure == Some(true),
         })
     }
 

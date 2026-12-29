@@ -156,6 +156,9 @@ pub struct AxFocus {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
+    /// `Some(true)` when it is a password field; omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secure: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_cmd: Option<String>,
 }

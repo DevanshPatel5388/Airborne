@@ -82,7 +82,8 @@ import Testing
         let create = SessionCreate(displays: [DisplayInfo(id: 1, widthPt: 10, heightPt: 10, scale: 2, originX: 0, originY: 0)],
                                    mode: .background, inputBackend: "ax+pid", targetApp: "FixtureApp")
         #expect(try keys(create).isSubset(of: known("SessionCreate")))
-        let state = ClientState(held: [], frontmostApp: nil, pointerX: 1, pointerY: 2, axFocus: (role: "AXButton", title: "Go"),
+        // A password field: the one focus that carries every key (`secure`).
+        let state = ClientState(held: [], frontmostApp: nil, pointerX: 1, pointerY: 2, axFocus: (role: "AXSecureTextField", title: "Go"),
                                 focusContext: "Delete it?", focusAfterCmd: "c_000000000001")
         let stateProps = defs["ClientState"]?["properties"] as? [String: Any]
         let focusProps = (stateProps?["ax_focus"] as? [String: Any])?["properties"] as? [String: Any]

@@ -99,6 +99,14 @@ const KEEP_FRAMES: usize = 16;
 /// Captures in a row that may be held back before the run ends.
 const MAX_HELD: u32 = 5;
 pub const PROTECTED: &str = "bad_command: this is a protected window (bank, payment, tax, wallet or password app). Ask the user to do this part";
+/// A `type` line that would reach a password field, and does not carry the
+/// user's confirmation of that line.
+pub const SECURE_UNCONFIRMED: &str = "secure_field_unconfirmed";
+/// How long the focus may take to follow a click or a Tab: before asking
+/// where typing would go, wait until this long after the last input...
+const FOCUS_SETTLE: Duration = Duration::from_millis(80);
+/// ...but never longer than this for one line.
+const FOCUS_SETTLE_MAX: Duration = Duration::from_millis(800);
 const KEEP_TABLES: usize = 8;
 
 const POINTER_REFUSAL_HINT: &str =
@@ -132,6 +140,23 @@ fn refusal_hint(events: &[plan::PlannedEvent]) -> Option<&'static str> {
     }
 }
 
+/// Text cut after each run of tabs and line ends: what follows may reach
+/// another field.
+fn typed_parts(text: &str) -> Vec<&str> {
+    let moves = |c: char| matches!(c, '\t' | '\n' | '\r');
+    let mut parts = Vec::new();
+    let (mut start, mut after_move) = (0, false);
+    for (i, c) in text.char_indices() {
+        if after_move && !moves(c) {
+            parts.push(&text[start..i]);
+            start = i;
+        }
+        after_move = moves(c);
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
 pub struct Client<T: Transport> {
     pub cfg: ClientConfig,
     t: T,
@@ -158,6 +183,8 @@ pub struct Client<T: Transport> {
     moved: bool,
     /// Results not sent yet.
     finished: Vec<CommandResult>,
+    /// When the last input went out: the focus may still be moving.
+    acted: Option<Instant>,
     stopped: bool,
     /// The OS user-input monitor (low-level hooks on Windows), polled between
     /// brain messages and before every command, so takeover and Esc twice
@@ -205,6 +232,7 @@ impl<T: Transport> Client<T> {
             opening: None,
             moved: false,
             finished: Vec::new(),
+            acted: None,
             stopped: false,
             monitor: None,
             log: Vec::new(),
@@ -654,6 +682,10 @@ impl<T: Transport> Client<T> {
                 _ => self.run(&c),
             };
             self.opening = None;
+            // The user took over while it ran: it was answered with the rest.
+            if self.queue.front().is_none_or(|q| q.cmd_id != c.cmd_id) {
+                break;
+            }
             let result = self.result(&c, outcome);
             self.finished.push(result);
             self.queue.pop_front();
@@ -739,7 +771,7 @@ impl<T: Transport> Client<T> {
         if self.goes_to_protected(&events, target) {
             return Err(PROTECTED.into());
         }
-        match self.b.input.post(&events, self.cfg.mode, target) {
+        match self.post(c, &line, &events, target) {
             Ok(via) => Ok(json!({ "via": via })),
             Err(e) => {
                 // Part of the events may have gone out: let go of anything
@@ -761,6 +793,44 @@ impl<T: Transport> Client<T> {
                 Err(e)
             }
         }
+    }
+
+    /// Post one line. Text the user did not confirm goes out only while the
+    /// element that takes it is not known to be a password field, whatever
+    /// the brain decided; asked again after a Tab or a line end in it.
+    fn post(
+        &mut self,
+        c: &WireCommand,
+        line: &Line,
+        events: &[PlannedEvent],
+        target: Option<TargetBinding>,
+    ) -> Result<&'static str, String> {
+        let text = match line {
+            Line::Type { text } if c.confirmed != Some(true) => text,
+            _ => {
+                self.acted = Some(Instant::now());
+                return self.b.input.post(events, self.cfg.mode, target);
+            }
+        };
+        let mut via = "";
+        let mut patience = FOCUS_SETTLE_MAX;
+        for (i, part) in typed_parts(text).into_iter().enumerate() {
+            if let Some(t) = self.acted {
+                let wait = FOCUS_SETTLE.saturating_sub(t.elapsed()).min(patience);
+                std::thread::sleep(wait);
+                patience -= wait;
+            }
+            if i > 0 && self.poll_user()? != Decision::Ignore {
+                return Err("interrupted: user input while typing".into());
+            }
+            if self.b.ax.typing_secure(target) == Some(true) {
+                return Err(SECURE_UNCONFIRMED.into());
+            }
+            self.acted = Some(Instant::now());
+            let typed = [PlannedEvent::Unicode { text: part.into() }];
+            via = self.b.input.post(&typed, self.cfg.mode, target)?;
+        }
+        Ok(via)
     }
 
     /// Pointer events count where they land, keys and text in the window that
@@ -954,6 +1024,14 @@ impl<T: Transport> Client<T> {
                 && (e.w - el.w).abs() <= 1
                 && (e.h - el.h).abs() <= 1
         };
+        // A password field is never listed, so this one became one since.
+        if matches!(line, Line::TypeElement { .. })
+            && c.confirmed != Some(true)
+            && !self.cfg.mode.posts_nothing()
+            && privacy::secure_at(&tree, target, [el.x, el.y, el.w, el.h])
+        {
+            return Err(SECURE_UNCONFIRMED.into());
+        }
         let current = now.into_iter().find(same).ok_or("stale_target")?;
         let action = match line {
             Line::PressElement { .. } => AxAction::Press,
@@ -987,6 +1065,7 @@ impl<T: Transport> Client<T> {
             };
             return Ok(json!({ "via": "dry-run", "planned": [format!("ax {verb} #{n}")], "element": read_back }));
         }
+        self.acted = Some(Instant::now());
         let via = self.b.ax.act(target, &current, &action)?;
         Ok(json!({ "via": via, "element": read_back }))
     }
@@ -1046,6 +1125,7 @@ impl<T: Transport> Client<T> {
             role: "field".into(),
             title,
             context: None,
+            secure: now.secure.then_some(true),
             after_cmd: self.results.last().map(|r| r.cmd_id.clone()),
         });
         let [x, y] = now.pointer;

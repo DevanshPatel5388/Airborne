@@ -323,6 +323,18 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
     (table, truncated)
 }
 
+/// Whether a password field of the target is at `rect` (within a pixel).
+pub fn secure_at(roots: &[AxNode], binding: TargetBinding, rect: [i64; 4]) -> bool {
+    roots.iter().any(|n| {
+        n.owner == Some(binding)
+            && if n.secure {
+                n.rect.iter().zip(rect).all(|(a, b)| (a - b).abs() <= 1)
+            } else {
+                secure_at(&n.children, binding, rect)
+            }
+    })
+}
+
 /// `client.state.frontmost_app`: the target's name when it is frontmost, else
 /// None. Another app's name never leaves the client.
 pub fn frontmost_for_wire(frontmost: Option<TargetBinding>, scope: &CaptureScope) -> Option<String> {

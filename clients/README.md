@@ -28,11 +28,12 @@ at a Python with the brain installed; `make test-clients` sets it.
 Try a client against a local brain, with the fakes:
 
 ```
-cargo run --manifest-path clients/Cargo.toml -p airborne-linux -- --fake --use-running-brain --text "show me a dry run"
+cargo run --manifest-path clients/Cargo.toml -p airborne-linux -- --fake --text "show me a dry run"
 ```
 
-`--use-running-brain` is needed because you started that brain, not the client
-(see "Owner proof" below); type `yes` when it asks.
+The client verifies that brain by the pairing token it left in your home
+folder (see "Owner proof" below). A brain that leaves none, such as an older
+one, needs `--use-running-brain`; type `yes` when it asks.
 
 Modes: dry-run (the default), background (needs `--private`: it acts only on
 the bound app), guide (explain, point and draw; the client refuses every
@@ -41,6 +42,14 @@ headless binaries refuse it without `--allow-drive`). Drive with `--private`
 works on Windows only, where the client refuses every click and key that would
 land outside the bound app. Linux cannot confine them, so it refuses the
 combination: use background with `--private`, or drive without it.
+
+Password fields: `client.state` reports a focused password field by name with
+`secure: true`, never its text. The client itself refuses to type into one
+unless the brain marks the command `confirmed: true` (you approved that exact
+line): the command fails with `secure_field_unconfirmed`. Text with a Tab or a
+line end is checked again after each one, so it can stop partway. A client
+that cannot tell what has the focus types as before. By element
+(`type #N`) a password field is never typed into, confirmed or not.
 
 ## Linux client
 
@@ -61,7 +70,9 @@ names this flag.
 |---|---|---|
 | Full screen (default) | root window, RandR monitors | ScreenCast portal, monitor source, PipeWire (`pipewire` feature) |
 | Private mode (fail closed) | the target's own window pixmaps (Composite) on a black frame; windows by `_NET_WM_PID` plus /proc start time; a window shows only after Damage reports the app redrew all of it since its pixmap was made (first redirect, map, resize) | ScreenCast portal, window source (the compositor streams that one window) |
-| Accessibility (Private mode only) | AT-SPI over zbus, only connections whose pid (and start time) is the target, checked again for every bus name met while walking; password text never read; full-screen runs never touch AT-SPI | same |
+| Accessibility (Private mode only) | AT-SPI over zbus, only connections whose pid (and start time) is the target, checked again for every bus name met while walking; password text never read | same |
+| Password fields | found through AT-SPI in every app the frame may show (roles, states and rectangles, and the name of the one with the focus; never text) and blacked out; an app that does not answer, or whose coordinates do not match its window, is blacked out whole; without a window to black out, no frame is sent | no frame is sent while one shows |
+| Protected windows | windows of bank, payment, wallet and password apps, and system password prompts (polkit agents, keyring, pinentry, askpass), by title, WM_CLASS and program: blacked out, no input into them | not possible, see the limits below |
 | Background mode | AT-SPI Action (a press-like action only, never "action 0"), EditableText, Component.GrabFocus; pointer and keyboard untouched; coordinate input refused | same |
 | Drive mode (`--allow-drive`, full screen only: refused with `--private`) | XTest (refused while the user holds a modifier) | RemoteDesktop portal |
 | Esc twice | XInput2 raw events; XTest input is tagged as the agent's | GlobalShortcuts portal stop shortcut (default Super+Esc), stops everything at once; counts only when the compositor reports the keys it bound |
@@ -83,6 +94,26 @@ CPU reads directly. Tiled DMA-BUF layouts are not offered. If the compositor
 and Airborne find no format in common, PipeWire's error ("no more input
 formats") stops capture at once instead of after the 5 seconds.
 
+Every real run needs the AT-SPI bus (package `at-spi2-core`) and turns
+toolkit accessibility on. Without the bus it does not start, because password
+fields could not be found. A frame that cannot be masked is held; after five
+in a row the run ends and prints why.
+
+Limits of the masking:
+
+- Wayland does not tell a client which window is in front, where a window is,
+  or which app is under the pointer. So a password field cannot be placed in
+  the picture (the frame is held instead), and password managers, banks and
+  system password prompts are neither blacked out nor protected from input.
+  Use `--private` to share one window only.
+- Only what an app reports to AT-SPI is found. An app without accessibility
+  (some Electron and Java apps, or one started with `NO_AT_BRIDGE=1`) shows
+  its password fields. So does a field whose "show password" is on, when the
+  app then reports it as plain text.
+- A bank or payment page in a browser is recognized by its window title only,
+  not by its address. Text in the picture is not read, so card numbers and
+  keys on the screen are not found as they are on Windows.
+
 `--private NAME` matches /proc comm, the executable name, X11 WM_CLASS or the
 AT-SPI application name; two running instances are refused (use `pid:N`).
 The client sends `platform: "linux"` in session.create (the core derives it
@@ -95,8 +126,11 @@ What has run where:
   parsing, target resolution, the stop-monitor rule) is unit-tested;
   `make check-linux` type-checks and clippy-checks all Linux code except the
   `pipewire` module.
+- The masking (`mask.rs`, `protect.rs`) is unit-tested over a scripted bus and
+  window list. Its X11, D-Bus and Wayland wiring has not been compiled or run
+  on Linux yet: run `make check-linux` and `make e2e-linux`.
 - Real Linux (Ubuntu 24.04, Xvfb, throwaway machine): `scripts/e2e.sh`
-  passes, and `pw.rs` type-checks against libpipewire. The Wayland portals
+  passed before the masking was added, and `pw.rs` type-checks against libpipewire. The Wayland portals
   at runtime have not run; the AppImage script has run there (see the PR).
 - Wayland Private mode: the portal does not say which process owns the
   window the user picked, so the binding is the user's pick in the dialog.
@@ -137,10 +171,22 @@ Windows client's own start) gives it a fresh 32-byte token in
 `AIRBORNE_OWNER_BRAIN` naming that brain's URL. The client proves the token
 with HMAC-SHA256 over a fresh nonce in `session.create` and stops with "brain
 not verified" before any frame unless the brain proves it back in
-`session.created` (the Mac app's handshake, `core/src/owner.rs`). A brain the
-launch did not start is refused: "brain not verified: this launch did not
-start the brain", exit code 4, with no frame and no request text sent. To use
-a brain you started by hand, add `--use-running-brain`. A run with `--text`
+`session.created` (the Mac app's handshake, `core/src/owner.rs`).
+
+A brain you start by hand writes a pairing token to
+`~/.airborne/pair-PORT.token` (`%USERPROFILE%\.airborne` on Windows) and
+removes it on exit. For a brain on this computer the client looks for that
+file and makes the same proof with it (`core/src/pairing.rs`): the brain
+counts as verified and the normal consent rules apply, and a program that
+cannot answer is refused with "brain not verified". The file must be a
+regular file with exactly 64 hex digits; on Linux and macOS it and its folder
+must also belong to you and be closed to everyone else. The token is never
+printed.
+
+Any other brain the launch did not start is refused: "brain not verified:
+this launch did not start the brain", exit code 4, with no frame and no
+request text sent. To use one that left no pairing token, add
+`--use-running-brain`. A run with `--text`
 then says that Airborne did not start this brain and could not verify it, and
 sends no frame, request or app text until you type `yes`. It asks on every
 run, `--fake` ones too: an earlier yes and `--yes` do not count, the answer is

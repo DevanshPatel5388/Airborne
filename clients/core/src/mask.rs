@@ -23,14 +23,23 @@ pub fn pad(b: Box4) -> Box4 {
 
 /// Solid black BGRA inside each box.
 pub fn paint(width: u32, height: u32, data: &mut [u8], boxes: &[Box4]) {
-    let (w, h) = (i64::from(width), i64::from(height));
+    fill(width, height, data, boxes, [0, 0, 0, 255]);
+}
+
+/// Solid black RGB (three bytes a pixel) inside each box.
+pub fn paint_rgb(width: u32, height: u32, data: &mut [u8], boxes: &[Box4]) {
+    fill(width, height, data, boxes, [0, 0, 0]);
+}
+
+fn fill<const N: usize>(width: u32, height: u32, data: &mut [u8], boxes: &[Box4], black: [u8; N]) {
+    let (w, h, n) = (i64::from(width), i64::from(height), N as i64);
     for b in boxes {
         let (x0, x1) = (b[0].clamp(0, w), b[0].saturating_add(b[2]).clamp(0, w));
         let (y0, y1) = (b[1].clamp(0, h), b[1].saturating_add(b[3]).clamp(0, h));
         for y in y0..y1 {
-            if let Some(row) = data.get_mut(((y * w + x0) * 4) as usize..((y * w + x1.max(x0)) * 4) as usize) {
-                for px in row.chunks_exact_mut(4) {
-                    px.copy_from_slice(&[0, 0, 0, 255]);
+            if let Some(row) = data.get_mut(((y * w + x0) * n) as usize..((y * w + x1.max(x0)) * n) as usize) {
+                for px in row.chunks_exact_mut(N) {
+                    px.copy_from_slice(&black);
                 }
             }
         }
@@ -291,6 +300,16 @@ mod tests {
                     "{x},{y}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn paints_rgb_pictures_the_same_way() {
+        let mut data = vec![200u8; 4 * 3 * 3];
+        paint_rgb(4, 3, &mut data, &[[2, 1, 9, 1]]);
+        for (i, px) in data.chunks(3).enumerate() {
+            let black = i == 6 || i == 7;
+            assert_eq!(px, if black { [0; 3] } else { [200; 3] }, "pixel {i}");
         }
     }
 

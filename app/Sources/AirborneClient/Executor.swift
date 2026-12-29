@@ -158,6 +158,12 @@ public final class Executor {
         + "VoiceOver or a focus key) is not sent while keys go only to the shared app"
     static let modifiedTypeRefused = "bad_command: text is not typed while cmd or control is held (it would run "
         + "shortcuts); release them first"
+    /// Text for a password field on a line the user did not approve.
+    static let secureFieldUnconfirmed = "secure_field_unconfirmed"
+    /// Typed keys would land in a password field: of the app with this pid, or
+    /// of whatever has focus (nil: keys go to the system). False when that
+    /// cannot be told. Replaceable in tests.
+    var typingIsSecure: (pid_t?) -> Bool = { SecureFieldMask.typingIsSecure(pid: $0) }
     /// Chords loginwindow handles even when posted to one process (control+cmd+q
     /// posted to one pid locked a Mac): refused in every acting mode.
     static let sessionChords: [Set<String>] = [
@@ -252,7 +258,9 @@ public final class Executor {
     /// the confirmation pill.
     var injected = InjectedInput.shared
 
-    public func execute(_ cmd: Command, mapping: Mapping?) -> ExecOutcome {
+    /// `confirmed`: the user approved this exact line. Without it no text is
+    /// typed into a password field (`secure_field_unconfirmed`).
+    public func execute(_ cmd: Command, mapping: Mapping?, confirmed: Bool = false) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
         let selection = selectedAll
@@ -346,9 +354,11 @@ public final class Executor {
                 // A release goes where its key went down.
                 keysTo = keyPID.map { .process($0) }
             }
+            let receiver = keysTo == nil ? nil : keyPID
             let t = clock.now()
             do {
-                try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
+                try postAll(planned, to: .system, keysTo: keysTo,
+                            refuseText: confirmed ? nil : { [unowned self] in self.typingIsSecure(receiver) }, beforeKey: keyGuard)
             } catch is TargetLeftFront {
                 // Keys stop only on the pid path, so what went out went to the pid.
                 return ExecOutcome(ok: false, error: Self.targetChanged, via: keysTo != nil ? "pid-events" : "hid-events",
@@ -363,7 +373,7 @@ public final class Executor {
                 : keysTo != nil && planned.allSatisfy({ Self.isKey($0) || $0.kind == .sleep }) ? "pid-events" : "hid-events"
             return ExecOutcome(ok: true, via: via, postedAt: t, planned: planned, cursor: cursor)
         case .background:
-            return background(cmd, planned: planned, planHeld: planHeld, cursor: cursor, selection: selection)
+            return background(cmd, planned: planned, planHeld: planHeld, cursor: cursor, selection: selection, confirmed: confirmed)
         }
     }
 
@@ -371,7 +381,10 @@ public final class Executor {
     /// stops the batch (held keys are released) with `TargetLeftFront`.
     /// `keysTo`: where key and unicode events go instead of `target`
     /// (Private Drive: the shared app's pid).
-    func postAll(_ evs: [OSEvent], to target: PostTarget, keysTo: PostTarget? = nil, beforeKey: (() -> Bool)? = nil) throws {
+    /// `refuseText`: checked before each unicode chunk, since focus can move
+    /// while a long text is typed; true stops the batch.
+    func postAll(_ evs: [OSEvent], to target: PostTarget, keysTo: PostTarget? = nil, refuseText: (() -> Bool)? = nil,
+                 beforeKey: (() -> Bool)? = nil) throws {
         do {
             for e in evs {
                 if let beforeKey, e.kind == .keyDown || e.kind == .unicode, !beforeKey() { throw TargetLeftFront() }
@@ -384,6 +397,9 @@ public final class Executor {
                 }
                 if e.kind == .unicode, shortcutModifierHeld || e.flags & Self.shortcutFlags != 0 {
                     throw RefusedKeys(message: Self.modifiedTypeRefused)
+                }
+                if e.kind == .unicode, let refuseText, refuseText() {
+                    throw RefusedKeys(message: Self.secureFieldUnconfirmed)
                 }
                 try poster.post(e, to: Self.isKey(e) ? keysTo ?? target : target)
                 if e.kind != .sleep { postedCount += 1 }
@@ -409,7 +425,8 @@ public final class Executor {
         }
     }
 
-    func background(_ cmd: Command, planned: [OSEvent], planHeld: HeldState, cursor: CGPoint?, selection: SelectedAll?) -> ExecOutcome {
+    func background(_ cmd: Command, planned: [OSEvent], planHeld: HeldState, cursor: CGPoint?, selection: SelectedAll?,
+                    confirmed: Bool = false) -> ExecOutcome {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none", planned: planned, cursor: cursor) }
 
         switch cmd {
@@ -433,6 +450,7 @@ public final class Executor {
         }
         lastPID = pid
         launchingPath = nil  // a click on another app names where keys go now
+        if case .type = cmd, !confirmed, typingIsSecure(pid) { return fail(Self.secureFieldUnconfirmed) }
         if let selection, case .type(let text) = cmd {
             return replaceSelection(selection, text: text, pid: pid, requested: nil, planned: planned)
         }
@@ -445,7 +463,7 @@ public final class Executor {
                 if let out = axClick(hit, planned: planned, cursor: p) { return out }
             }
         case .type(let text):
-            if let out = axType(text, app: app, planned: planned) { return out }
+            if let out = axType(text, app: app, planned: planned, confirmed: confirmed) { return out }
         case .press(let keys) where Self.isSelectAll(keys, held: planHeld):
             if let node = app.focused, node.pid == pid, node.isText, !node.isSecure {
                 guard let process = ProcessIdentity.of(pid) else { return fail("stale_target") }
@@ -465,7 +483,7 @@ public final class Executor {
         // Fallback: events to the process; the real pointer stays put.
         let t = clock.now()
         do {
-            try postAll(planned, to: .process(pid))
+            try postAll(planned, to: .process(pid), refuseText: confirmed ? nil : { [unowned self] in self.typingIsSecure(pid) })
         } catch let refused as RefusedKeys {
             return fail(refused.message)
         } catch {
@@ -634,14 +652,17 @@ public final class Executor {
     }
 
     /// Insert text into the focused text element of the app.
-    func axType(_ text: String, app: AXNode, planned: [OSEvent]) -> ExecOutcome? {
+    func axType(_ text: String, app: AXNode, planned: [OSEvent], confirmed: Bool = false) -> ExecOutcome? {
         let candidates = [app.focused, lastFocused].compactMap { $0 }.filter { $0.isText && $0.pid == app.pid }
         guard let node = candidates.first else { return nil }
-        return axType(text, field: AXTextField(node), planned: planned)
+        return axType(text, field: AXTextField(node), planned: planned, confirmed: confirmed)
     }
 
-    func axType(_ text: String, field: AXTextField, planned: [OSEvent]) -> ExecOutcome? {
+    func axType(_ text: String, field: AXTextField, planned: [OSEvent], confirmed: Bool = false) -> ExecOutcome? {
         guard !text.isEmpty else { return nil }
+        if field.isSecure, !confirmed {
+            return ExecOutcome(ok: false, error: Self.secureFieldUnconfirmed, via: "none", planned: planned)
+        }
         let before = field.isSecure ? "" : (field.readValue() ?? "")
         let t = clock.now()
         // 1) Replace the selection (inserts at the caret, like typing).
@@ -897,8 +918,9 @@ public final class Executor {
     /// typed keys at the element's centre when AX focus or press fails;
     /// refuse with `ax_focus_failed` instead, so the brain checks the line
     /// the normal way before it is sent again.
+    /// `confirmed`: as in `execute`.
     public func executeElement(_ cmd: Command, node: AXNode, expected: ElementSnapshot, mapping: Mapping?,
-                               axOnly: Bool = false) -> ExecOutcome {
+                               axOnly: Bool = false, confirmed: Bool = false) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
         let selection = selectedAll
@@ -923,6 +945,7 @@ public final class Executor {
         if mode == .dryRun {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: node.summary, cursor: center)
         }
+        if case .typeElement = cmd, !confirmed, node.isSecure { return fail(Self.secureFieldUnconfirmed) }
         if !held.isEmpty && lastPID != pid {
             releaseAll()
             return fail("target_changed")
@@ -965,8 +988,8 @@ public final class Executor {
                 if out.ok { out.cursor = center }
                 return out
             }
-            var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus, axOnly: axOnly,
-                                      axInsert: { self.axType(text, app: app, planned: []) },
+            var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus, axOnly: axOnly, confirmed: confirmed,
+                                      axInsert: { self.axType(text, app: app, planned: [], confirmed: confirmed) },
                                       clickCenter: { atCenter(.click(x: 0, y: 0, button: .left, count: 1)) })
             if out.ok { out.cursor = center }
             return out
@@ -989,7 +1012,7 @@ public final class Executor {
                                            observed: ["detail": "the field refused AX focus; nothing was clicked or typed"])
 
     func typeIntoElement(_ text: String, pid: pid_t, mapping: Mapping?, focus: () -> Bool, axOnly: Bool = false,
-                         axInsert: () -> ExecOutcome?, clickCenter: () -> ExecOutcome) -> ExecOutcome {
+                         confirmed: Bool = false, axInsert: () -> ExecOutcome?, clickCenter: () -> ExecOutcome) -> ExecOutcome {
         var clicked = false
         if !focus() {
             if axOnly { return Self.axFocusFailed }
@@ -1012,7 +1035,7 @@ public final class Executor {
         let prevPreferAX = preferAX
         preferAX = false
         defer { preferAX = prevPreferAX }
-        return execute(.type(text: text), mapping: mapping)  // keys to the focused field
+        return execute(.type(text: text), mapping: mapping, confirmed: confirmed)  // keys to the focused field
     }
 
     func waitFrontmost(_ pid: pid_t) -> Bool {

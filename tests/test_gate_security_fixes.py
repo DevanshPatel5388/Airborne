@@ -410,7 +410,7 @@ def test_the_brain_names_the_focus_for_every_typed_line():
         {},
         {},
     )
-    b.task = "sign in"
+    b.task, b.gate = "sign in", seeing_gate()
     b.client_focus = lambda: None
     b.clicks_keep_app = lambda: False
     plan = b._plan(line('type "hunter2"'))

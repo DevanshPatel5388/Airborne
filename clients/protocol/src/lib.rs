@@ -403,6 +403,10 @@ pub struct WireCommand {
     pub target: Option<Target>,
     #[serde(default)]
     pub element: Option<ElementRef>,
+    /// `Some(true)` only when the user approved this exact line in a
+    /// confirmation. Absent from older brains.
+    #[serde(default)]
+    pub confirmed: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -538,6 +542,7 @@ mod tests {
         match BrainEvent::parse(text).unwrap() {
             BrainEvent::Commands(c) => {
                 assert_eq!(c.cmds[0].mode, Some(Mode::DryRun));
+                assert_eq!(c.cmds[0].confirmed, None, "an older brain");
                 assert_eq!(c.cmds[0].target.unwrap().display, Some(1));
             }
             other => panic!("{other:?}"),

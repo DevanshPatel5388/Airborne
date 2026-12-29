@@ -119,6 +119,7 @@ impl Host for Fake {
                 front_name: None,
                 pointer: [1.0, 1.0],
                 field: Some("Text editor".into()),
+                secure: false,
             });
         }
         self.seen.borrow_mut().push(h.grabs);

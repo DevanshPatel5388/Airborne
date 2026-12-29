@@ -25,6 +25,9 @@ const ACTION: &str = "org.a11y.atspi.Action";
 const COORD_SCREEN: u32 = 0;
 /// A busy application must not stall the client.
 const CALL_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Time for running apps to put their windows on the bus after accessibility
+/// was off: until then their password fields cannot be found.
+const SETTLE: Duration = Duration::from_millis(1500);
 
 fn e<E: std::fmt::Display>(err: E) -> String {
     format!("at-spi: {err}")
@@ -36,11 +39,22 @@ pub struct DbusSource {
 
 impl DbusSource {
     /// Connect to the accessibility bus (its address comes from the session
-    /// bus), turning toolkit accessibility on for apps that wait for it.
-    /// Called only for Private mode (an element table of the bound target);
-    /// full-screen sessions never connect, so they never switch it on.
+    /// bus), turning toolkit accessibility on for apps that wait for it. Every
+    /// real session needs it: without it no password field can be found.
     pub fn connect() -> Result<DbusSource, String> {
         let session = Connection::session().map_err(e)?;
+        let was_on = session
+            .call_method(
+                Some("org.a11y.Bus"),
+                "/org/a11y/bus",
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &("org.a11y.Status", "IsEnabled"),
+            )
+            .ok()
+            .and_then(|r| r.body().deserialize::<OwnedValue>().ok())
+            .and_then(|v| bool::try_from(v).ok())
+            .unwrap_or(false);
         // org.a11y.Status.IsEnabled = true: GTK4 and Qt only expose their
         // trees once an assistive technology is announced. Best effort.
         let _ = session.call_method(
@@ -67,6 +81,9 @@ impl DbusSource {
             .method_timeout(CALL_TIMEOUT)
             .build()
             .map_err(e)?;
+        if !was_on {
+            std::thread::sleep(SETTLE);
+        }
         Ok(DbusSource { conn })
     }
 
@@ -149,6 +166,18 @@ impl Source for DbusSource {
             interfaces,
             extents,
         })
+    }
+
+    fn peek(&mut self, o: &ObjRef) -> Result<(u32, Vec<u32>), String> {
+        let role: u32 = self.call(&o.bus, &o.path, ACCESSIBLE, "GetRole", &())?;
+        let states: Vec<u32> = self.call(&o.bus, &o.path, ACCESSIBLE, "GetState", &())?;
+        Ok((role, states))
+    }
+
+    fn extents(&mut self, o: &ObjRef) -> Option<[i32; 4]> {
+        self.call::<_, (i32, i32, i32, i32)>(&o.bus, &o.path, COMPONENT, "GetExtents", &(COORD_SCREEN,))
+            .ok()
+            .map(|(x, y, w, h)| [x, y, w, h])
     }
 
     fn children(&mut self, o: &ObjRef) -> Result<Vec<ObjRef>, String> {

@@ -139,6 +139,49 @@ public enum BrainLaunch {
         return mac.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// ~/.airborne, where a brain started by hand writes its pairing token.
+    public static var pairingDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".airborne")
+    }
+
+    /// The token in `pair-<port>.token`, written by a brain started by hand on
+    /// that port. nil unless it is a regular file (never a symlink) of this
+    /// user that no one else can read or write, holding exactly 64 hex
+    /// characters and at most one newline after them. Never logged.
+    public static func pairingToken(port: Int, directory: URL = BrainLaunch.pairingDirectory) -> String? {
+        let path = directory.appendingPathComponent("pair-\(port).token").path
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        // The checks and the read use the same open file.
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
+              (info.st_mode & 0o077) == 0 else { return nil }
+        let limit = 66  // one more than a valid file holds
+        var bytes = [UInt8](repeating: 0, count: limit)
+        let n = read(fd, &bytes, limit)
+        guard n == 64 || (n == 65 && bytes[64] == 0x0A) else { return nil }
+        let hex = bytes.prefix(64)
+        let digits = Set("0123456789abcdefABCDEF".utf8)
+        guard hex.allSatisfy({ digits.contains($0) }) else { return nil }
+        return String(decoding: hex, as: UTF8.self)
+    }
+
+    /// The session URL and pairing token for a brain started by hand on this
+    /// Mac; nil for another computer or without a valid pairing file. The
+    /// token lets the app verify that brain and nothing more: the session is
+    /// not its owner. Over ws://, "localhost" becomes 127.0.0.1, so the name
+    /// cannot resolve to another listener (on [::1]) that relays the proof.
+    public static func pairedConnection(for url: URL, directory: URL = BrainLaunch.pairingDirectory) -> (url: URL, token: String)? {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = c.host?.lowercased(),
+              Disclosure.isLoopback(host: host) else { return nil }
+        let secure = c.scheme?.lowercased() == "wss"
+        guard let token = pairingToken(port: c.port ?? (secure ? 443 : 80), directory: directory) else { return nil }
+        if host == "localhost", !secure { c.host = "127.0.0.1" }
+        guard let paired = c.url else { return nil }
+        return (paired, token)
+    }
+
     /// What the app says when another program holds the port of the brain it
     /// would start. That program gets no session.
     public static func foreignListenerNote(url: String) -> String {

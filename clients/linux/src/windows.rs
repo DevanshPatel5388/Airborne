@@ -22,6 +22,21 @@ pub struct X11Window {
     pub viewable: bool,
     /// `_NET_WM_STATE_HIDDEN` (minimized).
     pub hidden: bool,
+    /// The frame in root coordinates: the client area and what the window
+    /// manager draws around it.
+    pub outer: [i32; 4],
+    /// Nothing behind the client area shows through (no alpha channel, no
+    /// opacity setting).
+    pub solid: bool,
+    pub title: String,
+    /// WM_CLASS (instance and class) and the program's names.
+    pub names: Vec<String>,
+}
+
+impl X11Window {
+    pub fn shows(&self) -> bool {
+        self.viewable && !self.hidden
+    }
 }
 
 /// A window with its owning app instance (pid plus /proc start time).
@@ -236,7 +251,7 @@ impl PaintTracker {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::collections::HashMap;
 
@@ -340,7 +355,7 @@ mod tests {
         }
     }
 
-    fn win(id: u32, pid: Option<u32>, rect: [i32; 4]) -> X11Window {
+    pub fn win(id: u32, pid: Option<u32>, rect: [i32; 4]) -> X11Window {
         X11Window {
             id,
             frame: id + 1000,
@@ -349,6 +364,10 @@ mod tests {
             offset: [0, 0],
             viewable: true,
             hidden: false,
+            outer: rect,
+            solid: true,
+            title: String::new(),
+            names: Vec::new(),
         }
     }
 

@@ -599,6 +599,72 @@ fn cmd(id: &str, line: &str) -> Value {
     json!({"cmd_id": id, "line": line, "frame_seq": 1, "mode": "drive"})
 }
 
+fn typed(h: &FakeHandles) -> String {
+    let posted = h.posted.borrow();
+    let text = posted.iter().filter_map(|(_, e)| match e {
+        PlannedEvent::Unicode { text } => Some(text.as_str()),
+        _ => None,
+    });
+    text.collect()
+}
+
+#[test]
+fn text_for_a_password_field_is_typed_only_when_the_user_confirmed_the_line() {
+    let (mut c, mut brain, h) = drive_session();
+    *h.secure.borrow_mut() = vec![Some(true)];
+    let mut refused = cmd("c2", "type \"b\"");
+    refused["confirmed"] = json!(false);
+    let mut confirmed = cmd("c3", "type \"c\"");
+    confirmed["confirmed"] = json!(true);
+    let r = command(&mut brain, &mut c, json!([cmd("c1", "type \"a\""), refused, confirmed]));
+    for i in [0, 1] {
+        assert_eq!(r[i]["error"], json!("secure_field_unconfirmed"));
+    }
+    assert_eq!(r[2]["ok"], json!(true));
+    assert_eq!(typed(&h), "c");
+    // Any other field, and a client that cannot tell: typed as before.
+    for answer in [vec![Some(false)], vec![None], vec![]] {
+        *h.secure.borrow_mut() = answer;
+        let r = command(&mut brain, &mut c, json!([cmd("c4", "type \"d\"")]));
+        assert_eq!(r[0]["ok"], json!(true));
+    }
+    assert_eq!(typed(&h), "cddd");
+}
+
+#[test]
+fn text_that_tabs_into_a_password_field_stops_there() {
+    let (mut c, mut brain, h) = drive_session();
+    *h.secure.borrow_mut() = vec![Some(false), Some(true)];
+    let r = command(&mut brain, &mut c, json!([cmd("c1", "type \"ada\\tsecret\"")]));
+    assert_eq!(r[0]["error"], json!("secure_field_unconfirmed"));
+    assert_eq!(typed(&h), "ada\t");
+    // Two plain fields: all of it, in order.
+    *h.secure.borrow_mut() = vec![Some(false)];
+    let r = command(&mut brain, &mut c, json!([cmd("c2", "type \"x\\t\\ty\"")]));
+    assert_eq!(r[0]["ok"], json!(true));
+    assert_eq!(typed(&h), "ada\tx\t\ty");
+}
+
+#[test]
+fn an_element_that_became_a_password_field_is_not_typed_into() {
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    let field = || AxNode {
+        role: "field".into(),
+        ..button("Code", [10, 10, 80, 20], true)
+    };
+    *h.tree.borrow_mut() = vec![field()];
+    assert!(c.capture_once().unwrap());
+    while !brain.idle() {}
+    h.tree.borrow_mut()[0].secure = true;
+    for (confirmed, error) in [(false, "secure_field_unconfirmed"), (true, "stale_target")] {
+        let line = json!({"cmd_id": "c1", "line": "type #1 \"x\"", "frame_seq": 1, "mode": "background",
+            "element": {"table": "t1", "n": 1}, "confirmed": confirmed});
+        let r = command(&mut brain, &mut c, json!([line]));
+        assert_eq!(r[0]["error"], json!(error));
+    }
+    assert!(h.acted.borrow().is_empty());
+}
+
 /// A monitor that hands out one batch of user events per poll, in order.
 fn monitor(polls: Vec<Vec<UserEvent>>) -> Box<dyn FnMut() -> Vec<UserEvent>> {
     let mut polls = polls.into_iter();
@@ -1294,6 +1360,7 @@ fn a_focused_field_is_reported_after_each_picture_and_never_in_dry_run() {
         front_name: None,
         pointer: [5.0, 6.0],
         field: Some("Text editor".into()),
+        secure: false,
     };
     let (mut c, mut brain, h, _) = opening(Mode::Background, true, true);
     *h.state.borrow_mut() = Some(state.clone());
@@ -1309,6 +1376,17 @@ fn a_focused_field_is_reported_after_each_picture_and_never_in_dry_run() {
         json!({"role": "field", "title": "Text editor", "after_cmd": "c7"})
     );
     assert_eq!(seen["frontmost_app"], json!("Notepad"));
+    // A password field says so, by name only.
+    *h.state.borrow_mut() = Some(AppState {
+        field: Some("PIN".into()),
+        secure: true,
+        ..state.clone()
+    });
+    assert!(c.capture_once().unwrap());
+    assert_eq!(
+        last_state(&mut brain).unwrap()["ax_focus"],
+        json!({"role": "field", "title": "PIN", "secure": true, "after_cmd": "c7"})
+    );
     let (mut c, mut brain, h, _) = opening(Mode::DryRun, false, false);
     *h.state.borrow_mut() = Some(state);
     assert!(c.capture_once().unwrap());

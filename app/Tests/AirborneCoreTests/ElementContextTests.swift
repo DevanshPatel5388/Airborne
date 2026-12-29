@@ -46,5 +46,8 @@ import Testing
         #expect(focus == ["role": "AXButton", "title": "OK", "context": "Delete “Report 12”? This cannot be undone."])
         let bare = ClientState(held: [], frontmostApp: nil, pointerX: 1, pointerY: 2, axFocus: (role: "AXButton", title: "OK"), focusContext: " ")
         #expect(bare.ax_focus?.context == nil)
+        #expect(bare.ax_focus?.secure == nil)
+        let secret = ClientState(held: [], frontmostApp: nil, pointerX: 1, pointerY: 2, axFocus: (role: "AXSecureTextField", title: "Password"))
+        #expect(secret.ax_focus?.role == "AXSecureTextField" && secret.ax_focus?.secure == true)
     }
 }

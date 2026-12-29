@@ -52,7 +52,7 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 | Capture, full screen | Windows.Graphics.Capture monitor item, D3D11 staging readback, WIC JPEG | `frame.rs` (crop, fit the longer edge to 1920) |
 | Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target | `frame.rs` (composite), `winlist.rs` (paint order) |
 | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
-| Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element | `uia.rs` (`reads_value`, `plan_act`) |
+| Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element; text goes to a focused password field only when the brain marks that command as confirmed by you (`secure_field_unconfirmed` otherwise) | `uia.rs` (`reads_value`, `plan_act`), `win/ax.rs` (`typing_secure`) |
 | Open (`open "Name"`) | Known folders, the Start menu's own list of apps (desktop and Store) and http(s) links to the default browser; never a path, a command, arguments or another kind of link, and never a bank or password app. An app that is open is used, not started twice. Background opens it behind what you work in and, without Private mode, moves the session to it: one app at a time is seen and acted in. Drive brings it forward. Private mode opens only the shared app. | `apps.rs`, `win/open.rs` |
 | Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |
 | Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; typed text goes one character per call with a 15 ms pause at every length (one burst lost and repeated characters in Windows 11 Notepad, and squeezing long lines down to 6 ms still corrupted 2,000-character runs, public #939); the brain refuses a Drive `type` line over 1,000 characters (about 15 s) and tells the model to split it; before each character after the first, a user key or button press, a scroll, lost hooks, a held modifier or another window in front stops the line and lets go of held keys; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout | `keys.rs` (`drive`, `pace_typing`, `modifier_guard`, `require_on_target`) |
@@ -149,10 +149,14 @@ and `airborne-windows` both work by name in a new terminal (public #1105).
   verified" before any frame. The token never crosses the socket. If another
   program (not a Airborne brain) holds the asked port, the client starts its
   brain on the next free one, up to 10 ports on. A brain started by hand
-  (`airborne-brain.cmd`, no token) is refused with "brain not verified: this
+  (`airborne-brain.cmd`) leaves a pairing token in
+  `%USERPROFILE%\.airborne\pair-PORT.token` while it runs. The client finds it
+  there and makes the same proof with it, so that brain is verified too, and a
+  program that cannot answer the proof is refused. A brain that left no
+  pairing token (an older one) is refused with "brain not verified: this
   launch did not start the brain" and exit code 4; the Start menu entry then
   says that something it did not start answers on the port. Add
-  `--use-running-brain` to use your own brain from a terminal: the run asks
+  `--use-running-brain` to use such a brain from a terminal: the run asks
   every time and sends nothing of the screen or the request until you type
   `yes` (`--yes` does not cover it).
 

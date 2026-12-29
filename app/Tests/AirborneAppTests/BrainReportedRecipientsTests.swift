@@ -119,6 +119,28 @@ struct BrainReportedRecipientsTests {
         #expect(state.unstartedBrain == "the brain at 127.0.0.1" && !state.disclosureAccepted)
     }
 
+    /// A brain started by hand on this Mac with a valid pairing file is not
+    /// named as unverified: the session makes it prove the token instead.
+    @Test func aBrainWithAPairingFileMustProveItInsteadOfBeingAskedAbout() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pairing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let state = onboardingState()
+        state.autoStartBrain = false
+        state.brainURL = "ws://127.0.0.1:8765/v1/session"
+        state.pairingDirectory = dir
+        #expect(state.unstartedBrain == "the brain at 127.0.0.1")
+        let token = String(repeating: "0a", count: 32)
+        let file = dir.appendingPathComponent("pair-8765.token")
+        try Data((token + "\n").utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #expect(state.unstartedBrain == nil && state.disclosureAccepted)
+        #expect(!state.disclosureText.contains("has not verified it"))
+        // Another computer is never paired, even on the same port.
+        state.brainURL = "wss://brain.example:8765/v1/session"
+        #expect(state.unstartedBrain == "the brain at brain.example")
+    }
+
     @Test func aCleartextBrainOnAnotherComputerIsRefused() {
         let state = onboardingState()
         var disclosed = 0

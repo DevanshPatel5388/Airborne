@@ -22,6 +22,7 @@ use airborne_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
 use airborne_client_core::safety::{EVENT_TAG, UserEventKind};
 use airborne_linux::atspi_dbus::DbusSource;
 use airborne_linux::ax::AtspiAx;
+use airborne_linux::mask::{self, Masker, SharedMasker};
 use airborne_linux::monitor::ChannelMonitor;
 use airborne_linux::proc::ProcProbe;
 use airborne_linux::x11::{X11, X11Capture, XTestInput, start_monitor};
@@ -63,6 +64,10 @@ fn is_red(p: &[u8]) -> bool {
     p[0] > 150 && p[1] < 100 && p[2] < 100
 }
 
+fn masker(target: Option<TargetBinding>) -> SharedMasker {
+    Masker::new(Box::new(DbusSource::connect().unwrap()), Box::new(ProcProbe), target).shared()
+}
+
 #[test]
 fn xvfb_end_to_end() {
     if !enabled() {
@@ -74,7 +79,7 @@ fn xvfb_end_to_end() {
     // 1. Window list: both fixtures, owned by pid plus start time.
     let x = X11::connect().unwrap();
     let pointer_before = x.pointer().unwrap();
-    let mut full = X11Capture::new(X11::connect().unwrap(), None).unwrap();
+    let mut full = X11Capture::new(X11::connect().unwrap(), None, masker(None)).unwrap();
     let windows = full.windows();
     assert!(
         windows.iter().any(|w| w.owner == target && w.on_screen),
@@ -107,7 +112,7 @@ fn xvfb_end_to_end() {
         binding: target,
         name: "airborne-fixture".into(),
     };
-    let mut private = X11Capture::new(X11::connect().unwrap(), Some(target)).unwrap();
+    let mut private = X11Capture::new(X11::connect().unwrap(), Some(target), masker(Some(target))).unwrap();
     // The target's window counts only once Damage reports the app redrew it
     // after the redirect; until then there is no Private frame at all.
     let mut seen_unpainted = false;
@@ -130,6 +135,18 @@ fn xvfb_end_to_end() {
         canvas.rgb.chunks(3).filter(|p| p[2] > 150 && p[0] < 100).count() > 1000,
         "the target's blue shows"
     );
+    // The password field is black, and only the field: the blue above still shows.
+    let found = mask::scan(
+        &mut DbusSource::connect().unwrap(),
+        &|pid| pid == target.pid,
+        mask::LIMITS,
+    )
+    .unwrap();
+    let [fx, fy, fw, fh] = found.fields[0].rect.unwrap();
+    let at = [fx + fw / 2, fy + fh / 2].map(|v| v as usize);
+    let origin = [plan.region[0].round() as usize, plan.region[1].round() as usize];
+    let i = ((at[1] - origin[1]) * canvas.width as usize + at[0] - origin[0]) * 3;
+    assert_eq!(&canvas.rgb[i..i + 3], &[0, 0, 0], "the password field shows");
 
     // 4. Accessibility: the target only; the password is never listed.
     let mut ax = AtspiAx::new(DbusSource::connect().unwrap(), Box::new(ProcProbe));

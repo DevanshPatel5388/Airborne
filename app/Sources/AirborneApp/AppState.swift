@@ -379,6 +379,8 @@ final class AppState: ObservableObject {
     let defaults: UserDefaults
     let overlay = OverlayController()
     let brain = BrainProcess()
+    /// Where a brain started by hand keeps its pairing token; replaced in tests.
+    var pairingDirectory: URL = BrainLaunch.pairingDirectory
     /// Keychain read for the brain we start; `--self-test` reads nothing.
     var brainKeys: ([String]) -> [String: String] = { KeychainStore.keys(for: $0) }
     /// The account names saved in the Keychain (no values); `--self-test` lists none.
@@ -574,13 +576,16 @@ final class AppState: ObservableObject {
 
     /// "the brain at HOST" when the session goes to a brain this app did not
     /// start (Start the brain automatically is off, or the brain URL is not a
-    /// local one): it cannot prove who it is, so it is a recipient of its own
-    /// that the user accepts by host before the app connects. nil for the
-    /// brain this app starts, and for an address that is not valid.
+    /// local one) and that has no valid pairing file: it cannot prove who it
+    /// is, so it is a recipient of its own that the user accepts by host before
+    /// the app connects. nil for the brain this app starts, for one on this Mac
+    /// with a pairing file (`openSession` makes it prove the token), and for an
+    /// address that is not valid.
     var unstartedBrain: String? {
         guard let url = BrainLaunch.sessionURL(brainURL), let host = url.host, !host.isEmpty else { return nil }
         if autoStartBrain, BrainLaunch.localEndpoint(url.absoluteString) != nil { return nil }
         if brain.ownerConnection(for: url) != nil { return nil }  // still ours, though auto-start is off now
+        if BrainLaunch.pairedConnection(for: url, directory: pairingDirectory) != nil { return nil }
         return Disclosure.unstartedBrain(host: host)
     }
 
@@ -957,6 +962,10 @@ final class AppState: ObservableObject {
             endLiveWithoutSession()
             if reconnectAttempt > 0 { recover(after: why) }
             return
+        } else if let paired = BrainLaunch.pairedConnection(for: url, directory: pairingDirectory) {
+            // Started by hand on this Mac: it must prove the pairing token.
+            cfg.brainURL = paired.url
+            cfg.ownerToken = paired.token
         } else {
             cfg.brainURL = url
         }

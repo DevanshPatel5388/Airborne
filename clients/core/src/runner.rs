@@ -18,6 +18,7 @@ use crate::consent;
 use crate::disclosure;
 use crate::fakes;
 use crate::owner;
+use crate::pairing;
 use crate::privacy::{CaptureScope, TargetBinding, private_display};
 use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};
 use crate::session::{ANOTHER_AIRBORNE, Client, ClientConfig, UserMonitor};
@@ -115,6 +116,10 @@ pub const NO_SCREEN_SENT: &str = "connected, no screen sent (no --text: connecti
 /// Printed for a brain this launch did not start: it holds no token we
 /// gave it, so it cannot prove what it is.
 pub const NOT_VERIFIED: &str = "brain not verified: this launch did not start the brain";
+
+/// Printed for a brain that was started by hand and proved the pairing token
+/// it left for this user (`pairing.rs`).
+pub const PAIRED: &str = "brain verified: it was started by hand and proved the pairing token in your home folder";
 
 /// Why a run stops at a brain it cannot verify, without `--use-running-brain`.
 fn refuse_unverified(brain: &str) -> String {
@@ -240,8 +245,20 @@ pub fn run_with_output(
     client_name: &str,
     a: &Args,
     backends: Backends,
+    hooks: RunHooks,
+    output: impl FnMut(String),
+) -> Result<(), String> {
+    run_paired(client_name, a, backends, hooks, output, &pairing::token)
+}
+
+/// [`run_with_output`] with the lookup of a pairing token for a brain URL.
+fn run_paired(
+    client_name: &str,
+    a: &Args,
+    backends: Backends,
     mut hooks: RunHooks,
     mut output: impl FnMut(String),
+    pairing: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), String> {
     // Don't submit a task the client would abandon at once.
     if a.text.is_some() && a.seconds == 0 {
@@ -249,9 +266,12 @@ pub fn run_with_output(
     }
     let mut cfg = ClientConfig::new(client_name);
     // A brain this launch started proves its token before anything is sent
-    // (Client::start fails otherwise); any other brain is refused below, or
+    // (Client::start fails otherwise), and so does one the user started by
+    // hand that left a pairing token; any other brain is refused below, or
     // named unverified and asked about with --use-running-brain.
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
+    let started_here = cfg.owner_token.is_some();
+    cfg.owner_token = cfg.owner_token.or_else(|| pairing(&a.brain));
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
     cfg.drive_consent = a.mode == Mode::Drive && a.allow_drive;
@@ -291,8 +311,10 @@ pub fn run_with_output(
         disclosure::shown(&created.session),
         disclosure::shown(&created.brain)
     ));
-    if verified {
+    if started_here {
         output("brain verified: it is the brain this launch started".into());
+    } else if verified {
+        output(PAIRED.into());
     } else {
         output(format!("{NOT_VERIFIED} at {}", a.brain));
     }
@@ -580,7 +602,7 @@ mod tests {
         target_app: Option<String>,
     }
 
-    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     /// A WebSocket brain on a free loopback port that answers
     /// `session.created` with `created` and ends any task at once. It proves
@@ -763,6 +785,59 @@ mod tests {
             assert!(asked.borrow().is_empty() && *h.grabs.borrow() == 0 && h.ax_reads.borrow().is_empty());
         }
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_brain_started_by_hand_is_verified_by_its_pairing_token() {
+        let path = consent_file("paired");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let accepted = r#"{"accepted": ["Anthropic"]}"#;
+        std::fs::write(&path, accepted).unwrap();
+        let home = path.parent().unwrap();
+        let folder = home.join(".airborne");
+        std::fs::create_dir_all(&folder).unwrap();
+        // What the brain wrote for its port, and the token it really holds.
+        let run = |written: Option<&str>| {
+            let (url, brain) = stub_brain(anthropic_brain());
+            let port = url.rsplit(':').next().unwrap().split('/').next().unwrap().to_string();
+            let file = folder.join(format!("pair-{port}.token"));
+            if let Some(token) = written {
+                std::fs::write(&file, format!("{token}\n")).unwrap();
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+                if written.is_some() {
+                    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+                }
+            }
+            let (mut hooks, asked) = real_hooks(&path, &[]);
+            hooks.owner_token = None;
+            let a = parse_args(&s(&["--brain", &url, "--text", "hi", "--seconds", "5"])).unwrap();
+            let mut out = Vec::new();
+            let result = run_paired("test", &a, fakes::backends(None).0, hooks, |l| out.push(l), &|url| {
+                pairing::token_in(home, url)
+            });
+            assert!(asked.borrow().is_empty(), "accepted before, so nothing is asked");
+            assert!(!format!("{out:?} {result:?}").contains(written.unwrap_or("none")));
+            (result, brain.join().unwrap(), out)
+        };
+        // The normal consent rules, and no --use-running-brain.
+        let (result, got, out) = run(Some(TOKEN));
+        result.unwrap();
+        assert!(got.frames >= 1 && out.contains(&PAIRED.to_string()), "{out:?}");
+        // Another program on the port cannot answer: as a wrong owner token.
+        let (result, got, _) = run(Some(&"0".repeat(64)));
+        assert_eq!(result.unwrap_err(), crate::session::NOT_OURS);
+        assert_eq!((got.frames, got.kinds.len()), (0, 1), "only session.create");
+        // No file, or one that is no token: unverified, as before.
+        for written in [None, Some("not a token")] {
+            let (result, got, _) = run(written);
+            assert!(result.unwrap_err().starts_with(NOT_VERIFIED));
+            assert_eq!((got.frames, got.kinds.len()), (0, 1));
+        }
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

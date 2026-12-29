@@ -98,8 +98,10 @@ pub struct AppState {
     pub front_name: Option<String>,
     pub pointer: [f64; 2],
     /// Name of the text field typing goes to. None: something else has
-    /// focus, a password field does, or it cannot be read (the gate asks).
+    /// focus, or it cannot be read (the gate asks).
     pub field: Option<String>,
+    /// That field is a password field.
+    pub secure: bool,
 }
 
 pub trait Accessibility {
@@ -107,6 +109,10 @@ pub trait Accessibility {
     fn state(&mut self, _target: Option<TargetBinding>) -> Option<AppState> {
         None
     }
+    /// Is the element that typing would reach now a password field? None:
+    /// this client cannot tell. No default, so each backend has to answer;
+    /// the session refuses an unconfirmed `type` line on `Some(true)`.
+    fn typing_secure(&mut self, target: Option<TargetBinding>) -> Option<bool>;
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size. Reads only that process.
     /// Windows: UI Automation. Linux: AT-SPI.

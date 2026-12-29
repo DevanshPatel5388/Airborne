@@ -16,7 +16,13 @@
 //!   D-Bus, only the target's own connections (pid plus start time), checked
 //!   again for every bus name met while walking. Background mode acts through
 //!   Action, EditableText and Component.GrabFocus, never the pointer. Password
-//!   text is never read. Full-screen sessions do not touch AT-SPI at all.
+//!   text is never read.
+//! - Masking ([`mask`], [`protect`]): password fields, found through AT-SPI by
+//!   role, state and rectangle, are blacked out in every X11 frame, and so are
+//!   the windows of bank, wallet and password apps and of system password
+//!   prompts, which get no input either. On Wayland, where no field can be
+//!   placed in the picture, a frame is held while a password field shows.
+//!   Without the AT-SPI bus no real session starts.
 //!
 //! `platform: "linux"` in session.create comes from the client name (core
 //! `platform_of`). User input reaches the session through the core runner's
@@ -32,10 +38,12 @@ pub mod ax;
 pub mod display;
 pub mod input;
 pub mod keysyms;
+pub mod mask;
 pub mod monitor;
 pub mod pixels;
 pub mod portal;
 pub mod proc;
+pub mod protect;
 pub mod target;
 pub mod windows;
 
@@ -224,11 +232,12 @@ pub fn real_backends(mode: Mode, private: Option<&str>) -> Result<Real, String> 
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use airborne_client_core::backend::{Accessibility, AxAction, Input};
+    use airborne_client_core::backend::{Accessibility, AppState, AxAction, Input};
     use airborne_client_core::privacy::{AxNode, ProcessProbe};
     use airborne_client_core::protocol::AxElement;
 
     use crate::display::{self, DisplayServer};
+    use crate::mask::{Masker, SharedMasker};
     use crate::proc::ProcProbe;
     use crate::target::{self, Candidate};
 
@@ -237,6 +246,10 @@ mod linux {
     /// it looks (see [`target::resolve_waiting`]).
     const REGISTER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
     const REGISTER_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+    /// Why no real session starts without the accessibility bus.
+    const NEEDS_ATSPI: &str = "Airborne needs the AT-SPI accessibility bus (package at-spi2-core) to find password \
+                               fields before a picture is sent, and cannot reach it";
 
     fn atspi_candidates(src: &mut atspi_dbus::DbusSource, probe: &ProcProbe) -> Vec<Candidate> {
         src.app_names()
@@ -257,14 +270,11 @@ mod linux {
         let server = display::detect(&|k| std::env::var(k).ok());
         let probe = ProcProbe;
         let (monitor, tx) = ChannelMonitor::new();
-        // AT-SPI only in Private mode: full screen reads no app's tree, so it
-        // neither connects to the accessibility bus nor turns it on.
-        let mut atspi = match private {
-            Some(_) => Some(
-                atspi_dbus::DbusSource::connect()
-                    .map_err(|err| format!("Private mode needs the AT-SPI bus (at-spi2-core): {err}"))?,
-            ),
-            None => None,
+        let bus = || atspi_dbus::DbusSource::connect().map_err(|err| format!("{NEEDS_ATSPI}: {err}"));
+        // The element table of Private mode; full screen reads no app's names or text.
+        let mut atspi = private.map(|_| bus()).transpose()?;
+        let masker = |target: Option<TargetBinding>| -> Result<SharedMasker, String> {
+            Ok(Masker::new(Box::new(bus()?), Box::new(ProcProbe), target).shared())
         };
         match server {
             DisplayServer::None => Err("no graphical session (DISPLAY or WAYLAND_DISPLAY is not set)".into()),
@@ -278,7 +288,9 @@ mod linux {
                     })?),
                     _ => None,
                 };
-                let capture = x11::X11Capture::new(x, target)?;
+                let masker = masker(target)?;
+                let capture = x11::X11Capture::new(x, target, masker.clone())?;
+                let front = Some(x11::X11::connect()?);
                 let input: Box<dyn Input> = if mode == Mode::Drive {
                     Box::new(x11::XTestInput::new(x11::X11::connect()?)?)
                 } else {
@@ -291,7 +303,7 @@ mod linux {
                 Ok(Real {
                     backends: Backends {
                         capture: Box::new(capture),
-                        ax: ax_backend(atspi),
+                        ax: ax_backend(atspi, masker, front),
                         input,
                         probe: Box::new(ProcProbe),
                     },
@@ -307,10 +319,11 @@ mod linux {
                     })?),
                     _ => None,
                 };
+                let masker = masker(target)?;
                 let mut session = portal_dbus::Portal::connect()?.start(target.is_some(), mode == Mode::Drive)?;
                 let frames = frame_source(session.fd.take().ok_or("no PipeWire remote")?, &session.stream)?;
                 let session = std::rc::Rc::new(session);
-                let capture = portal_dbus::PortalCapture::new(session.clone(), frames, target);
+                let capture = portal_dbus::PortalCapture::new(session.clone(), frames, target, masker.clone());
                 let input: Box<dyn Input> = if mode == Mode::Drive {
                     Box::new(portal_dbus::RemoteInput::new(session))
                 } else {
@@ -324,7 +337,7 @@ mod linux {
                 Ok(Real {
                     backends: Backends {
                         capture: Box::new(capture),
-                        ax: ax_backend(atspi),
+                        ax: ax_backend(atspi, masker, None),
                         input,
                         probe: Box::new(ProcProbe),
                     },
@@ -336,17 +349,43 @@ mod linux {
         }
     }
 
-    fn ax_backend(atspi: Option<atspi_dbus::DbusSource>) -> Box<dyn Accessibility> {
+    fn ax_backend(
+        atspi: Option<atspi_dbus::DbusSource>,
+        masker: SharedMasker,
+        x: Option<x11::X11>,
+    ) -> Box<dyn Accessibility> {
         match atspi {
             Some(src) => Box::new(ax::AtspiAx::new(src, Box::new(ProcProbe))),
-            None => Box::new(NoAccessibility),
+            None => Box::new(FullScreen { masker, x }),
         }
     }
 
-    /// Full screen: no target, so no app's tree is ever read.
-    struct NoAccessibility;
+    /// Full screen: no target, so no element table; only whether typing goes
+    /// to a password field.
+    struct FullScreen {
+        masker: SharedMasker,
+        /// None on Wayland: neither the front app nor the pointer is known.
+        x: Option<x11::X11>,
+    }
 
-    impl Accessibility for NoAccessibility {
+    impl Accessibility for FullScreen {
+        /// Only a password field is named; anything else is as unknown as before.
+        fn state(&mut self, _t: Option<TargetBinding>) -> Option<AppState> {
+            let (x, y) = self.x.as_ref()?.pointer().ok()?;
+            let masker = self.masker.borrow();
+            let field = masker.focused().map(|f| f.name.chars().take(200).collect::<String>());
+            Some(AppState {
+                front: None,
+                front_name: None,
+                pointer: [x as f64, y as f64],
+                secure: field.is_some(),
+                field,
+            })
+        }
+        fn typing_secure(&mut self, _t: Option<TargetBinding>) -> Option<bool> {
+            let front = self.x.as_ref().and_then(|x| x.front_pid());
+            self.masker.borrow_mut().typing_secure(front)
+        }
         fn tree(&mut self, _t: TargetBinding, _r: [f64; 4], _f: [u32; 2]) -> Result<Vec<AxNode>, String> {
             Ok(Vec::new())
         }

@@ -10,8 +10,11 @@ public struct SessionConfig {
     /// The owner token of the brain the app started (BrainProcess), proved
     /// (never sent) in session.create so that brain honors the user's Drive
     /// consent, confirmations and Live provider, and required back from it
-    /// before anything else leaves the app. nil for any other brain: there
-    /// the brain's own settings decide and this client can only be stricter.
+    /// before anything else leaves the app. For a brain started by hand on
+    /// this Mac it is that brain's pairing token (BrainLaunch.pairedConnection),
+    /// which only verifies the brain. nil for any other brain. With a pairing
+    /// token or none, the brain's own settings decide and this client can
+    /// only be stricter.
     public var ownerToken: String?
     /// Tell the brain to refuse tasks, screen reads and input from other
     /// programs (the `agents.off` capability). The app sets it unless the user
@@ -187,7 +190,7 @@ public final class ClientSession {
     var readingFocus = false
     var stateTimer: Timer?
     /// The brain answered session.created and, for the brain the app
-    /// started, proved it holds the owner token. Until then nothing leaves
+    /// started or one with a pairing file, proved it holds the token. Until then nothing leaves
     /// this client but session.create, and nothing the brain sends runs.
     var brainVerified = false
     /// The owner proof the brain must send back (nil: no owner token, any brain).
@@ -379,13 +382,13 @@ public final class ClientSession {
     var createdTimeout: Double = 10
     public static let noAnswer = "The brain did not answer in time, so nothing was sent to it."
 
-    /// session.created arrived. The brain the app started must prove it holds
-    /// the owner token first; anything else listening on its port gets no
+    /// session.created arrived. The brain the app started, or one with a pairing
+    /// file, must prove it holds the token first; anything else listening on its port gets no
     /// frame, no state and no input.
     func created(_ c: SessionCreated) -> Bool {
         if let expected = expectedBrainProof {
             guard let proof = c.owner_proof, BrainLaunch.proofsMatch(proof, expected) else {
-                events.log("brain did not prove it is the one this app started; closing")
+                events.log("brain did not prove it holds the expected token; closing")
                 overlay?.model.showError("Another program answered as the brain")
                 events.disconnected(Self.unverifiedBrain)
                 close()
@@ -402,7 +405,7 @@ public final class ClientSession {
         return true
     }
 
-    public static let unverifiedBrain = "Another program is answering on the brain's port and could not prove it is the brain Airborne started. Nothing was sent to it."
+    public static let unverifiedBrain = "Another program is answering on the brain's port and could not prove it is your brain. Nothing was sent to it."
 
     /// A capturer for this session. A restart (Private mode retry) continues
     /// the numbering: the brain refuses a frame whose seq is not above the
@@ -1286,7 +1289,7 @@ public final class ClientSession {
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
-            let out = backend.execute(command, mapping: mapping)
+            let out = backend.execute(command, mapping: mapping, confirmed: cmd.confirmed == true)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 self.finish(cmd, out)
@@ -1312,7 +1315,7 @@ public final class ClientSession {
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
             let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
-                                             axOnly: cmd.ax_only == true)
+                                             axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 if out.ok, case .draw(let d) = command, let area = out.area {

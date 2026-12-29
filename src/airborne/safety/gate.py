@@ -202,22 +202,43 @@ DENY_TEXT = re.compile(
 # - text decoded and piped into a shell (`echo ... | base64 -d | sh`,
 #   `| xxd -r -p | bash`, `openssl base64 -d ... | sh`).
 # - a file fetched and then run in the same line (`curl x -o a; sh a`,
-#   `wget -O a x && chmod +x a`, `curl x > a; . ./a`).
+#   `wget -O a x && chmod +x a`, `curl x > a; . ./a`): `fetch_then_run`,
+#   two patterns and a comparison of the file name, with no backreference
+#   (the Rust port's pattern translator has none).
 # - shred with an option or a path (`shred -u x`, `shred ~/x`), not the prose
 #   "shred it".
 _ARG = r"[^\s;|&()<>]+[ \t]+"
-_SAVED = r"(?:-o|-O|--output|--output-document|>)[ \t=]*+(?:\./)?(?P<saved>[\w.~/-]+)"
 DENY_MORE = re.compile(
     rf"\brm[ \t]+(?=(?:{_ARG})*?(?:-[a-z]*r[a-z]*|--recursive)(?![\w-]))"
     rf"(?=(?:{_ARG})*?(?:-[a-z]*f[a-z]*|--force)(?![\w-]))"
     rf"|\b(?:base64[ \t]+(?:{_ARG})*?(?:-[a-z]*d[a-z]*|--decode)|xxd[ \t]+(?:{_ARG})*?-[a-z]*r[a-z]*)"
     rf"(?![\w-])[^\r\n|;&]*{_PIPE}\s*+{_TARGET}"
-    rf"|{_FETCH}[^\r\n;|&]*?{_SAVED}[^\r\n;|&]*(?:;|&&|\|\||[\r\n])\s*+"
-    rf"(?:(?:sudo|exec|nohup)[ \t]+)?(?:{_SHELL}|{_INTERP}|source|\.|chmod[ \t]+(?:{_ARG})*?\+?[0-7a-z+]*x[0-7a-z]*)"
-    r"[ \t]+(?:\./)?(?P=saved)(?![\w.-])"
     r"|\bshred[ \t]+(?:-{1,2}\w|\S*(?:[/~]|\.\w))",
     re.I | re.M,
 )
+# A fetch that saves to a file (group 1: its name), up to the start of the
+# next command of the same line.
+FETCH_SAVES = re.compile(
+    rf"{_FETCH}[^\r\n;|&]*?(?:-o|-O|--output|--output-document|>)[ \t=]*+(?:\./)?([\w.~/-]+)"
+    r"[^\r\n;|&]*(?:;|&&|\|\||[\r\n])\s*+",
+    re.I | re.M,
+)
+# What runs a saved file, up to its name: a shell, an interpreter, source,
+# or chmod making it executable. The name and RUNS_SAVED_END follow.
+RUNS_SAVED = (
+    rf"(?:(?:sudo|exec|nohup)[ \t]+)?(?:{_SHELL}|{_INTERP}|source|\.|chmod[ \t]+(?:{_ARG})*?\+?[0-7a-z+]*x[0-7a-z]*)"
+    r"[ \t]+(?:\./)?"
+)
+RUNS_SAVED_END = r"(?![\w.-])"
+
+
+def fetch_then_run(text: str) -> bool:
+    """A file is fetched and the next command of the line runs that file."""
+    for m in FETCH_SAVES.finditer(text):
+        runs = re.compile(RUNS_SAVED + re.escape(m.group(1)) + RUNS_SAVED_END, re.I)
+        if runs.match(text, m.end()):
+            return True
+    return False
 # Match command positions (including shell wrappers and pipelines) instead
 # of blocking ordinary prose such as "please format the report". The path
 # before the command is anything up to its last \ or /, except whitespace,
@@ -1481,7 +1502,7 @@ ADDRESS_BAR_NAMES = frozenset({"address and search bar", "search or enter addres
 
 def deny_shell(text: str) -> bool:
     """Shell text the gate refuses: DENY_TEXT and its variants (DENY_MORE)."""
-    return bool(DENY_TEXT.search(text) or DENY_MORE.search(text))
+    return bool(DENY_TEXT.search(text) or DENY_MORE.search(text)) or fetch_then_run(text)
 
 
 # Buttons and menu items that quit an app, close a window or end the session,
@@ -1619,6 +1640,44 @@ CHAT_LIKE = re.compile(
 # A terminal view (an editor's built-in terminal, a debug console): Return
 # runs the line, as in Terminal.app.
 TERMINAL_LIKE = re.compile(r"(?i)\b(terminal|console|shell|bash|zsh|fish|powershell|pwsh|cmd|ssh|tty)\b")
+
+
+# Terminal apps (macOS bundle ids, lowercase). A terminal is its own risk
+# class: what is typed or pasted there is a command, and Return runs it.
+TERMINAL_APPS = frozenset(
+    {
+        "com.apple.terminal",
+        "com.googlecode.iterm2",
+        "dev.warp.warp-stable",
+        "net.kovidgoyal.kitty",
+        "org.alacritty",
+        "io.alacritty",
+        "com.mitchellh.ghostty",
+        "com.github.wez.wezterm",
+        "co.zeit.hyper",
+        "org.tabby",
+    }
+)
+TERMINAL_ROLES = frozenset({"terminal"})  # Linux AT-SPI's own role
+
+
+def in_terminal(els: Sequence[object], app: str | None = None) -> bool:
+    """The line lands in a terminal: the app in front is one (`app`, a
+    bundle id), or an element it lands on has the terminal role or is named,
+    or sits in something named, like one (TERMINAL_LIKE)."""
+    if (app or "").lower() in TERMINAL_APPS:
+        return True
+    for el in els:
+        if not isinstance(el, dict):
+            continue
+        if str(el.get("role") or "") in TERMINAL_ROLES:
+            return True
+        if any(TERMINAL_LIKE.search(n.replace("_", " ")) for n in element_surroundings(el)):
+            return True
+    return False
+
+
+TERMINAL_PASTE = "pastes into a terminal, where pasted text can run as a command"
 
 
 def element_surroundings(el: dict) -> list[str]:
@@ -1957,6 +2016,10 @@ class Verdict:
     # Asks only as BLIND_CLICK: the app it was assessed in (None: unknown),
     # in a 1-tuple. An approval covers later such clicks in that app.
     blind: tuple[str | None] | None = None
+    # The user said yes to this exact line. Sent to the client with the
+    # command (`confirmed`), which refuses to type into a password field
+    # without it.
+    confirmed: bool = False
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -2002,8 +2065,12 @@ class SafetyGate:
         confirmations: bool = True,
         platform: str | None = None,
         fast_path: bool = True,
+        unknown_clicks: str = "once",
     ):
         self.fast_path = fast_path
+        # "once": an approved unknown click covers the task's later ones in
+        # that app (blind_ok). Anything else: each one asks.
+        self.unknown_clicks = unknown_clicks
         # The client's OS (session.create); None: the brain's own OS.
         self.platform = resolve_platform(platform)
         self.decider = decider
@@ -2066,6 +2133,16 @@ class SafetyGate:
                 return True
             return "control" in self.held_keys(held) and any(typed_key(ch) in SUBMIT_LETTERS for ch in text)
         return submit_keys(self.keys_down(cmd, held))
+
+    def pastes(self, cmd: Command, held: Iterable[str] = ()) -> bool:
+        """The line pastes the clipboard: Cmd+V on a Mac (with Shift or
+        Option too), Control+V or Shift+Insert elsewhere, as a combo, with
+        keys already held, or as a typed v under the held modifier."""
+        mod = "cmd" if self.platform == "macos" else "control"
+        if cmd.verb in TEXT_VERBS:
+            return mod in self.held_keys(held) and any(typed_key(ch) == "v" for ch in cmd.args["text"])
+        keys = self.keys_down(cmd, held)
+        return {mod, "v"} <= keys or (self.platform != "macos" and {"shift", "insert"} <= keys)
 
     def enters_line(self, cmd: Command) -> bool:
         """The line runs (`submits`, with the keys held now)."""
@@ -2377,6 +2454,10 @@ class SafetyGate:
                 why = link_asks(cmd.args["text"], request)
                 if why:
                     floor = why
+            if not floor and self.pastes(cmd, held) and in_terminal(self._elements(cmd, targets), app):
+                # The clipboard is not the gate's to read, and a terminal
+                # runs a pasted line that ends in a line break at once.
+                floor = TERMINAL_PASTE
             blind = None
             if not floor and not self.own_lines and self.pointer_press(cmd, held) and self.blind(backend):
                 # The keyword check scored the task's wording, not the target
@@ -2523,9 +2604,9 @@ class SafetyGate:
                 except Exception:
                     ok = False
             if ok:
-                if v.blind is not None:
+                if v.blind is not None and self.unknown_clicks == "once":
                     self.blind_ok.add(v.blind[0])
-                v.action, v.reason = "allow", v.reason + " (confirmed by user)"
+                v.action, v.reason, v.confirmed = "allow", v.reason + " (confirmed by user)", True
             else:
                 v.action, v.reason = "deny", v.reason + " (not confirmed)"
         if v.action != "deny":

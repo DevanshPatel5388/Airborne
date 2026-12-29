@@ -893,6 +893,17 @@ class Brain:
         ]
         return min(hits, key=lambda h: (h[0], h[1]))[2] if hits else None
 
+    @staticmethod
+    def _marked(cmd: Command, verdict: Verdict, fast: bool = True) -> Command:
+        """The command as it goes to the executor: `ax_only` for a line that
+        took the fast path, `confirmed` for one the user approved."""
+        extra = {}
+        if fast and verdict.fast:
+            extra["ax_only"] = True
+        if verdict.confirmed:
+            extra["confirmed"] = True
+        return replace(cmd, args={**cmd.args, **extra}) if extra else cmd
+
     def _request(self) -> str:
         """The user's own words for the gate's link rule: the task, or ""
         for direct commands (MCP act, Live act, Insert), which have none, and
@@ -966,6 +977,8 @@ class Brain:
         chord = bool(down) and submit_keys(down | held)
         typed_chord = v == "type" and submit_keys(held | {typed_key(c) for c in a["text"]})
         focus_key = focus_key or chord
+        # A paste: the gate asks when it lands in a terminal.
+        pastes = v in ("press", "hold", "type") and self.gate.pastes(cmd, held)
         if v in ("click", "double") and "x" in a:
             out.append(self._hit(a["x"], a["y"]))
         elif v == "drag":
@@ -976,7 +989,7 @@ class Brain:
             and self._pointer_at is not None
         ):
             out.append(self._hit(*self._pointer_at))
-        elif focus_key or typed_chord or (v == "type" and any(c in a["text"] for c in " \n\r")):
+        elif focus_key or typed_chord or pastes or (v == "type" and any(c in a["text"] for c in " \n\r")):
             out += self._focused()
         targets = [e for e in out if e]
         # Every line that types names the focused element to the gate, so a
@@ -1497,9 +1510,7 @@ class Brain:
         if refocus_error:
             res = ExecResult(cmd, error=refocus_error)
         else:
-            res = await self.executor.execute(
-                replace(cmd, args={**cmd.args, "ax_only": True}) if verdict.fast else cmd, frame
-            )
+            res = await self.executor.execute(self._marked(cmd, verdict), frame)
         if res.error == STOPPED_BEFORE_SEND:
             self._skip_stopped(cmd, timing, held)  # the sink saw the stop before it posted
             return
@@ -1530,7 +1541,7 @@ class Brain:
             elif refocus_error := await self._still_in_front(cmd):
                 res = ExecResult(cmd, error=refocus_error)
             else:
-                res = await self.executor.execute(cmd, frame)
+                res = await self.executor.execute(self._marked(cmd, verdict, fast=False), frame)
                 if res.error == STOPPED_BEFORE_SEND:
                     self._skip_stopped(cmd, timing, held)
                     return

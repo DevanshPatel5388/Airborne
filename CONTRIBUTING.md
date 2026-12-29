@@ -109,6 +109,21 @@ crate per OS); every test runs on any OS with fake backends:
 change it first, then the brain and the clients (`make test-protocol`). Layout,
 technology choice and the first tasks per OS: `clients/MONOREPO.md`.
 
+The Rust gate's copy of the Python gate's patterns
+(`clients/brain/gate/src/pypatterns.rs`) is generated: after changing a
+pattern in `src/airborne/safety/gate.py`, run
+`python scripts/gen_gate_patterns.py`. The test suite fails while the copy is
+out of date.
+
+## Signing a release for the built-in updater
+
+The updater installs a release only when its `airborne-update.json` is signed
+by a key whose public half is in `src/airborne/update_keys.json`. That list is
+empty until a maintainer makes a key, so no build updates itself yet. The
+private key never goes on GitHub: `scripts/sign_update.py` runs on the
+maintainer's own computer, once to make the key (`keygen`) and once per
+release on the draft's files (`sign`). Its first lines give the commands.
+
 ## Style
 
 Python 3.11+, type hints, small modules, plain docstrings that say why. Run `make ci` before sending a change.

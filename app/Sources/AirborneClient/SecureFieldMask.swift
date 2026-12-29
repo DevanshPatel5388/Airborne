@@ -36,6 +36,41 @@ import AirborneCore
 public final class SecureFieldMask: @unchecked Sendable {
     public static let shared = SecureFieldMask()
 
+    /// Whether typed keys would land in a password field: the focused element
+    /// of the app `pid`, or of the frontmost app when keys go to the system
+    /// (nil). With Secure Input on, the system's focused element is asked too,
+    /// for a password prompt in a panel of an app that is not in front. False
+    /// when Accessibility does not say what has focus.
+    static func typingIsSecure(pid: pid_t?) -> Bool {
+        if let app = pid ?? Apps.frontmost?.processIdentifier {
+            let root = AXNode.application(pid: app)
+            AXUIElementSetMessagingTimeout(root.element, 0.25)
+            if holdsSecureFocus(root) { return true }
+        }
+        return pid == nil && IsSecureEventInputEnabled() && holdsSecureFocus(.systemWide)
+    }
+
+    /// The focused element of `root`, or one of its three nearest parents (the
+    /// caret can sit in a part of the field), is a password field. A page
+    /// (AXWebArea) is asked for its own focused element.
+    private static func holdsSecureFocus(_ root: AXNode) -> Bool {
+        guard var focus = root.focused else { return false }
+        AXUIElementSetMessagingTimeout(focus.element, 0.25)
+        for _ in 0..<4 {  // nested frames
+            guard focus.role == "AXWebArea", let inner = focus.focused, !CFEqual(inner.element, focus.element) else { break }
+            focus = inner
+            AXUIElementSetMessagingTimeout(focus.element, 0.25)
+        }
+        var node: AXNode? = focus
+        for _ in 0..<4 {
+            guard let n = node else { break }
+            AXUIElementSetMessagingTimeout(n.element, 0.25)
+            if n.isSecure { return true }
+            node = n.parent
+        }
+        return false
+    }
+
     /// What to do with one frame.
     public enum Verdict: Equatable, Sendable {
         case mask([CGRect])  // black these out (Quartz global points), then send
