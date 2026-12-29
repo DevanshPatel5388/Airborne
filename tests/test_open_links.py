@@ -119,7 +119,7 @@ def test_tld_list_is_the_iana_root_zone():
 def test_url_is_not_compared_to_the_frontmost_app_name():
     brain, _, backend, _ = make('open "https://example.org"\ndone "opened"\n', dry_run=False, verify_done=False)
     brain.frontmost_app = lambda: "Safari"
-    result = asyncio.run(brain.run("show the site"))
+    result = asyncio.run(brain.run("show example.org"))
     assert result.timings[0].command == 'open "https://example.org"'
     assert result.timings[0].extra["verdict"] == "allow"
     assert brain._app_check() is None

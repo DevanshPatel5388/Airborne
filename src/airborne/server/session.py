@@ -1171,6 +1171,8 @@ class Session:
         except Exception:
             self.mode = previous
             raise
+        # Only the user's own words may name a site a link opens without asking.
+        b.user_request = user
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
@@ -1280,6 +1282,7 @@ class Session:
                                 raise ValueError("capture stopped")
                             hint = routines.handoff(b, routine)
                             b = self.planning = self.brain(planning=True)
+                            b.user_request = t.id in self.user_tasks
                             b.hints.append(hint)
                             b.private_hints.append(hint)
                             result = await b.run(routine.request)

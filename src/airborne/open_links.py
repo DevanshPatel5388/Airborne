@@ -78,23 +78,6 @@ KNOWN_HOSTS = frozenset(
         "en.wikipedia.org",
     }
 )
-# Second-level labels of two-part public suffixes (example.co.uk).
-_SUFFIX_SECOND = frozenset({"co", "com", "org", "net", "ac", "gov", "edu"})
-
-
-def _front_page(url) -> bool:
-    """Only a site's front page: no path, query, fragment or port, and a host
-    that is a plain site name (`example.com`, `www.example.com`,
-    `example.co.uk`). A longer host can carry data in its labels
-    (`123456.evil.example`), so it does not count."""
-    if url.path not in ("", "/") or url.query or url.fragment or url.port is not None:
-        return False
-    labels = (url.hostname or "").split(".")
-    if labels and labels[0] == "www":
-        labels = labels[1:]
-    if len(labels) == 3 and labels[1] in _SUFFIX_SECOND and len(labels[2]) == 2:
-        labels = labels[1:]
-    return len(labels) == 2 and all(len(part) <= 30 for part in labels)
 
 
 def _named(host: str, request: str) -> bool:
@@ -111,8 +94,10 @@ def link_asks(name: str, request: str = "") -> str:
 
     A link can carry what the model read on screen to any server, in its
     query, its path or its host name. It runs without asking only when it
-    opens a site's front page, goes to a search or reference site
-    (KNOWN_HOSTS), or goes to a host the user's request names. A link the
+    goes to a search or reference site (KNOWN_HOSTS) or to a host the
+    user's request names. A front page is no exception: whoever owns
+    `a1b2c3d4.com` reads the name itself. `request` must be the user's own
+    words, never text a model or another agent wrote. A link the
     private-data filter would change always asks."""
     name = name.strip()
     if not SCHEME.match(name) or name.partition(":")[0].lower() not in ("http", "https"):
@@ -129,6 +114,6 @@ def link_asks(name: str, request: str = "") -> str:
         return f"opens a link to {host} that contains what looks like private data"
     if host in KNOWN_HOSTS and port is None:
         return ""
-    if _named(host, request) or _front_page(url):
+    if _named(host, request):
         return ""
     return f"opens a link to {host}, a site your request did not name, and a link can carry data out"

@@ -223,8 +223,17 @@ $said | ForEach-Object { Write-Host "  $_" }
 Check ($code -eq 0) "another agent opened Notepad through Airborne and heard it was done"
 Check ("$said" -match "does not hand out the screen") "it did not get the screen"
 Check ([bool](Note-Window)) "Notepad is open"
-Panel
-if (Button "Airborne" "Settings") {
+# Notepad was just started for the other agent and comes to the front a
+# moment later, which closes the panel: a click on Settings before that is
+# lost with it. So open the panel and click again until Settings is there.
+$clicked = $false
+for ($i = 1; $i -le 5 -and -not (Seen "Airborne Settings"); $i++) {
+  Panel
+  $clicked = Button "Airborne" "Settings"
+  for ($w = 0; $w -lt 30 -and -not (Seen "Airborne Settings"); $w++) { Start-Sleep -Milliseconds 100 }
+  if ($i -gt 1) { Write-Host "      Settings was clicked $i times" }
+}
+if ($clicked) {
   $null = Until "Settings opens" 15 { Seen "Airborne Settings" }
   foreach ($p in "Agents", "Privacy", "Voice", "Safety", "About") { $null = Button "Airborne Settings" $p; Start-Sleep -Milliseconds 700; (Shot "15-settings-$p").Dispose() }
   $null = Button "Airborne Settings" "Copy"; Start-Sleep -Milliseconds 500

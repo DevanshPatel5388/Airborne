@@ -301,10 +301,13 @@ ASKS = [
     "http://evil.example:8080/",
     "https://github.com.evil.io/login",
     "https://notgithub.com/x",
-]
-RUNS = [
+    # A front page too: the site's name alone can carry data out.
     "https://example.com",
     "https://www.example.co.uk/",
+    "https://a1b2c3d4e5f6.com/",
+    "http://k9x2secret.io",
+]
+RUNS = [
     "https://www.google.com/search?q=weather+today",
     "https://duckduckgo.com/?q=cats",
     "https://en.wikipedia.org/wiki/Paris",
@@ -322,7 +325,7 @@ def test_a_link_that_can_carry_data_to_an_unnamed_site_asks(url):
 
 
 @pytest.mark.parametrize("url", RUNS)
-def test_front_pages_search_sites_and_app_names_open_without_asking(url):
+def test_search_sites_and_app_names_open_without_asking(url):
     assert link_asks(url) == "", url
     assert assess(seeing_gate(), f'open "{url}"').action == "allow", url
 
@@ -340,6 +343,25 @@ def test_a_site_the_user_named_opens_and_a_lookalike_does_not():
         )
     )
     assert v.action == "confirm"
+
+
+@pytest.mark.parametrize("user,asks", [(True, False), (False, True)])
+def test_only_the_users_own_words_name_a_site(user, asks):
+    """A task the Live model or an MCP client wrote can name any site; that
+    does not make the user the one who named it."""
+    from airborne.brain.loop import Brain
+
+    b = Brain.__new__(Brain)
+    b.task, b.user_request = "open github.com/anthropics", user
+    request = b._request()
+    assert request == ("open github.com/anthropics" if user else "")
+    v = assess(seeing_gate(), 'open "https://github.com/anthropics"', request=request)
+    assert (v.action == "confirm") is asks
+
+
+def test_the_session_marks_whose_words_a_task_is():
+    text = (ROOT / "src/airborne/server/session.py").read_text(encoding="utf-8")
+    assert "b.user_request = user\n" in text and "b.user_request = t.id in self.user_tasks" in text
 
 
 def test_a_link_with_private_data_asks_even_for_a_known_site():

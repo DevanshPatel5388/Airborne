@@ -2330,8 +2330,9 @@ class SafetyGate:
         lets Return in a text area run without asking. `focus`: the focused
         element(s) for a line that types, whatever it types: typing into a
         password field always asks. `request`: the user's own words for this
-        task ("" for direct commands); a link asks unless it only opens a
-        site's front page, a known search site, or a site those words name."""
+        task ("" for direct commands and for a task a model or another agent
+        wrote); a link asks unless it opens a known search site or a site
+        those words name."""
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v

@@ -895,9 +895,13 @@ class Brain:
 
     def _request(self) -> str:
         """The user's own words for the gate's link rule: the task, or ""
-        for direct commands (MCP act, Live act, Insert), which have none."""
+        for direct commands (MCP act, Live act, Insert), which have none, and
+        for a task whose text the Live model or an MCP client wrote
+        (`user_request` False): a site named there was not named by the user."""
         task = getattr(self, "task", "")
-        return "" if task == DIRECT_COMMANDS else task
+        if task == DIRECT_COMMANDS or not getattr(self, "user_request", True):
+            return ""
+        return task
 
     def _under(self, cmd: Command) -> str:
         """For a pixel click, the smallest element of this turn's table under
