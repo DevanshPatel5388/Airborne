@@ -7,6 +7,7 @@ import asyncio
 import errno
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -18,6 +19,7 @@ from typing import TextIO
 
 from . import __version__, app_status
 from .config import Config, ConfigError, load_config, split_spec
+from .config import _is_loopback as _host_is_loopback
 from .shield import free, harden, net
 
 DEFAULT_PING_MODELS = {
@@ -984,6 +986,7 @@ async def _run_async(args, cfg: Config) -> int:
         live=live,
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
         fast_path=cfg.risk_fast_path,
+        unknown_clicks=cfg.risk_unknown_clicks,
     )
     tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     from .act.ax import element_chain
@@ -1549,6 +1552,13 @@ def build_parser() -> argparse.ArgumentParser:
     b.set_defaults(func=cmd_bench)
     serve = sub.add_parser("serve", help="listen for v1 app sessions")
     serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="listen on an address other computers can reach. The link is not encrypted and not "
+        "authenticated: anyone who can reach the port receives the screen and can send commands. "
+        "Use it only behind a TLS proxy or an SSH tunnel you control",
+    )
     serve.add_argument("--port", type=int, default=8765)
     for key in ("provider", "decider", "stt", "config"):
         serve.add_argument("--" + key)
@@ -1848,6 +1858,26 @@ def cmd_serve(args):
     if not 0 <= args.port <= 65535:
         print(f"error: port must be 0-65535, got {args.port}", file=sys.stderr)
         return 2
+    # A host that is not a name or an address at all gets bind()'s error below.
+    if re.fullmatch(r"[\w.:%-]+", args.host or "") and not _host_is_loopback(args.host):
+        # The session link has no TLS and, for a brain started by hand, no
+        # owner token: off this computer it would carry the screen in the
+        # clear to whoever connects.
+        if not getattr(args, "allow_remote", False):
+            print(
+                f"error: --host {args.host} can be reached from other computers, and the brain's link is not "
+                "encrypted or authenticated: anyone who can reach the port would receive the screen and could "
+                "send commands. Keep --host 127.0.0.1 and reach it through an SSH tunnel or a TLS proxy "
+                "(wss://), or pass --allow-remote if the network in between is yours alone.",
+                file=sys.stderr,
+            )
+            return 2
+        print(
+            f"warning: listening on {args.host} without encryption or authentication (--allow-remote). "
+            "Anyone who can reach this port receives the screen and can send commands.",
+            file=sys.stderr,
+            flush=True,
+        )
     print(
         f"brain listening on ws://{args.host}:{args.port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
         flush=True,

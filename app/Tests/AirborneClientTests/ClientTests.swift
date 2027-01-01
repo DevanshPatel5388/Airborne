@@ -330,6 +330,49 @@ import Testing
         #expect(wire?.ax_only == true)
     }
 
+    /// Without the user's confirmation of the line, no text goes into a
+    /// password field, whatever the brain decided.
+    @Test func textForAPasswordFieldNeedsAConfirmedLine() {
+        for (mode, appOnly) in [(InputMode.drive, true), (.drive, false)] {
+            let (e, poster) = executor(mode)
+            e.restrictClicksToTarget = appOnly
+            var asked: [pid_t?] = []
+            e.typingIsSecure = { asked.append($0); return true }
+            let out = e.execute(.type(text: "hunter2"), mapping: nil)
+            #expect(!out.ok && out.error == "secure_field_unconfirmed" && out.via == "none")
+            #expect(poster.log.isEmpty && e.postedCount == 0)
+            // Keys go to the shared app, or to whatever has focus.
+            #expect(asked == [appOnly ? 42 : nil])
+            #expect(e.execute(.press(keys: ["tab"]), mapping: nil).ok)  // only text is refused
+            #expect(e.execute(.type(text: "hunter2"), mapping: nil, confirmed: true).ok)
+            #expect(poster.log.contains { $0.0.kind == .unicode })
+        }
+        // `type #N` whose keys end up in a password field.
+        let (e, poster) = executor(.drive)
+        e.typingIsSecure = { _ in true }
+        let out = e.typeIntoElement("hunter2", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
+                                    clickCenter: { ExecOutcome(ok: true, via: "stub-click") })
+        #expect(!out.ok && out.error == "secure_field_unconfirmed" && poster.log.isEmpty)
+        #expect(e.typeIntoElement("hunter2", pid: 42, mapping: nil, focus: { true }, confirmed: true, axInsert: { nil },
+                                  clickCenter: { ExecOutcome(ok: true, via: "stub-click") }).ok)
+    }
+
+    @Test func typingStopsWhenFocusMovesToAPasswordField() {
+        let (e, poster) = executor(.drive)
+        var checks = 0
+        e.typingIsSecure = { _ in checks += 1; return checks > 1 }
+        let out = e.execute(.type(text: String(repeating: "a", count: 200)), mapping: nil)
+        #expect(!out.ok && out.error == "secure_field_unconfirmed")
+        #expect(poster.log.filter { $0.0.kind == .unicode }.count == 1)
+    }
+
+    @Test func confirmedDecodesAndIsOptional() throws {
+        let yes = try JSONDecoder().decode(WireCommand.self, from: Data(#"{"cmd_id":"c","line":"type \"x\"","confirmed":true}"#.utf8))
+        #expect(yes.confirmed == true)
+        let older = try JSONDecoder().decode(WireCommand.self, from: Data(#"{"cmd_id":"c","line":"type \"x\""}"#.utf8))
+        #expect(older.confirmed == nil)
+    }
+
     @Test func backgroundTypeIntoElementKeepsItsKeyFallback() {
         // Background mode posts keys to the target's pid, so frontmost does not matter.
         let poster = RecordingPoster()
@@ -1118,7 +1161,10 @@ import Testing
             isSettable: { $0 == kAXSelectedTextAttribute || $0 == kAXValueAttribute },
             set: { _, _ in secureSets += 1; return true }
         )
-        let secureOut = ex.axType("secret", field: secureField, planned: [])
+        let refused = ex.axType("secret", field: secureField, planned: [])
+        #expect(refused?.ok == false && refused?.error == "secure_field_unconfirmed" && refused?.via == "none")
+        #expect(secureSets == 0)
+        let secureOut = ex.axType("secret", field: secureField, planned: [], confirmed: true)
         #expect(secureOut?.ok == true && secureOut?.via == "ax-insert")
         #expect(secureOut?.observed["value"] == nil)
         #expect(secureSets == 1)

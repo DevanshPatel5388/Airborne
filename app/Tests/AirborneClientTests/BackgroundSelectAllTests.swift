@@ -115,12 +115,23 @@ import Testing
         #expect(ex.selectedAll == nil)
     }
 
+    @Test func backgroundTypingIntoAPasswordFieldNeedsAConfirmedLine() {
+        let ex = executor()
+        var asked: [pid_t?] = []
+        ex.typingIsSecure = { asked.append($0); return true }
+        let out = ex.execute(.type(text: "example"), mapping: nil)
+        #expect(!out.ok && out.error == "secure_field_unconfirmed" && asked == [42] && ex.postedCount == 0)
+        #expect(ex.execute(.type(text: "example"), mapping: nil, confirmed: true).ok)
+    }
+
     @Test func secureValueIsNeverRead() {
         let ex = Executor(mode: .background, poster: RecordingPoster()), input = Field()
         var secure = input.field()
         secure.isSecure = true
         #expect(!ex.selectAll(field: secure, pid: 42, planned: []) { _ in true }.ok)
-        #expect(ex.axType("example", field: secure, planned: [])?.ok == true)
+        #expect(ex.axType("example", field: secure, planned: [])?.error == "secure_field_unconfirmed")
+        #expect(input.writes.isEmpty)
+        #expect(ex.axType("example", field: secure, planned: [], confirmed: true)?.ok == true)
         #expect(input.reads == 0)
     }
 }

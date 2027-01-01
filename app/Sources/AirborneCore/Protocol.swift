@@ -427,6 +427,8 @@ public struct ClientState: Codable, Equatable, Sendable {
         public var context: String?
         /// cmd_id of the last command the client had run when it read this focus.
         public var after_cmd: String?
+        /// true when it is a password field; left out otherwise.
+        public var secure: Bool?
     }
     public var held: [String]
     public var frontmost_app: String?
@@ -444,7 +446,10 @@ public struct ClientState: Codable, Equatable, Sendable {
         self.frontmost_app = frontmostApp
         self.pointer = Point(x: pointerX, y: pointerY)
         let context = focusContext.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-        self.ax_focus = axFocus.map { Focus(role: $0.role, title: $0.title, context: context, after_cmd: focusAfterCmd) }
+        self.ax_focus = axFocus.map {
+            Focus(role: $0.role, title: $0.title, context: context, after_cmd: focusAfterCmd,
+                  secure: ElementContext.isSecure(role: $0.role, subrole: "") ? true : nil)
+        }
     }
 }
 
@@ -491,6 +496,10 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var stt: String? = nil
     /// The brain's speech-to-text runs on this Mac (whisper-local). Absent from older brains.
     public var voice_local: Bool?
+    /// Hosts of the self-hosted model servers the brain uses that are not on
+    /// the brain's computer; empty = none. Absent from older brains. Text
+    /// from the brain: shown only through `Disclosure.ownServers`.
+    public var remote_hosts: [String]? = nil
     /// The brain's half of the owner proof (BrainLaunch.ownerProof), only
     /// to the app that started it. Absent from any other brain.
     public var owner_proof: String? = nil
@@ -553,14 +562,19 @@ public struct WireCommand: Codable, Equatable, Sendable {
     /// refuse with `ax_focus_failed` rather than click or type at the
     /// element's centre when AX focus fails.
     public var ax_only: Bool?
+    /// true only when the user approved this exact line in a confirmation.
+    /// Without it nothing is typed into a password field
+    /// (`secure_field_unconfirmed`). Absent from older brains.
+    public var confirmed: Bool?
     public init(cmdID: String, line: String, frameSeq: UInt32? = nil, mode: String? = nil, element: ElementRef? = nil,
-                axOnly: Bool? = nil) {
+                axOnly: Bool? = nil, confirmed: Bool? = nil) {
         self.cmd_id = cmdID
         self.line = line
         self.frame_seq = frameSeq
         self.mode = mode
         self.element = element
         self.ax_only = axOnly
+        self.confirmed = confirmed
     }
 }
 

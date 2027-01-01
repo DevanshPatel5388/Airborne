@@ -7,6 +7,7 @@ use airborne_client_core::privacy::{AxNode, ProcessProbe, TargetBinding};
 use airborne_client_core::protocol::AxElement;
 
 use crate::atspi::{self, Listed, PRESS_ACTIONS, Source};
+use crate::mask;
 
 pub struct AtspiAx<S: Source> {
     pub src: S,
@@ -28,6 +29,14 @@ impl<S: Source> AtspiAx<S> {
 }
 
 impl<S: Source> Accessibility for AtspiAx<S> {
+    fn typing_secure(&mut self, target: Option<TargetBinding>) -> Option<bool> {
+        let t = target?;
+        if self.probe.start_time(t.pid) != Some(t.start_time) {
+            return None;
+        }
+        mask::scan(&mut self.src, &|pid| pid == t.pid, mask::LIMITS).ok()?.focus
+    }
+
     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         let (roots, listed) = atspi::read_tree(&mut self.src, target, self.probe.as_ref(), region, frame)?;
         self.listed = listed;
@@ -108,5 +117,12 @@ mod tests {
             ax.act(target, &pw, &AxAction::Insert("x".into())),
             Err("stale_target".into())
         );
+        // Nothing in the fixture says it has the focus; then the password field does.
+        assert_eq!(ax.typing_secure(Some(target)), None);
+        let pw = ax.src.nodes.get_mut(&obj(":1.5", "/pw")).unwrap();
+        pw.0.states[0] |= 1 << atspi::state::FOCUSED;
+        assert_eq!(ax.typing_secure(Some(target)), Some(true));
+        assert_eq!(ax.typing_secure(Some(other)), None, "that app is gone");
+        assert_eq!(ax.typing_secure(None), None);
     }
 }

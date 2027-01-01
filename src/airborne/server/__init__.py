@@ -63,6 +63,27 @@ def take_owner_token() -> str | None:
     return token if token and len(token) >= 32 else None
 
 
+def pair_path(port) -> Path:
+    """Where a brain started by hand keeps its pairing token: beside the
+    control channel, in the user's private ~/.airborne."""
+    return socket_path(port).with_name(f"pair-{port}.token")
+
+
+def write_pair_token(port) -> tuple[str, Path]:
+    """A fresh pairing token for a brain nobody gave an owner token, written
+    for the user's own clients to read (0600 in the 0700 directory; on
+    Windows the user profile's ACLs). A client that reads it proves the
+    token and checks the brain's answer, so a program that merely listens on
+    the port cannot pass for this brain. Never logged."""
+    token = secrets.token_hex(32)
+    path = pair_path(port)
+    path.unlink(missing_ok=True)  # one left by a brain that was killed
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as f:
+        f.write(token + "\n")
+    return token, path
+
+
 def owner_proof(token: str, role: bytes, nonce: str) -> str:
     return hmac.new(token.encode(), role + nonce.encode(), hashlib.sha256).hexdigest()
 
@@ -88,7 +109,11 @@ def _task_id_start() -> int:
 
 
 class Hub:
-    def __init__(self, cfg, owner_token=None):
+    def __init__(self, cfg, owner_token=None, pair_token=None):
+        # A brain started by hand: clients that read its pairing file can
+        # verify it (`write_pair_token`). Proving it does not make a session
+        # the owner, and clients that do not prove it are still served.
+        self._pair_token = pair_token
         self.cfg = cfg
         self.sessions = set()
         # A session that proves this token in session.create is the app that
@@ -117,13 +142,31 @@ class Hub:
         nonce = data.pop("owner_nonce", None)
         presented = data.pop("owner_proof", None)
         data.pop("owner_token", None)  # the old form: the raw token is no longer accepted
-        token = self._owner_token
+        proof, _ = self._proof(self._owner_token, nonce, presented)
+        return proof
+
+    def _proof(self, token, nonce, presented) -> tuple[str | None, bool]:
         if token is None or not _valid_nonce(nonce) or not isinstance(presented, str) or nonce in self._nonces:
-            return None
+            return None, False
         if not hmac.compare_digest(presented.encode(), owner_proof(token, OWNER_APP_ROLE, nonce).encode()):
-            return None
+            return None, False
         self._nonces.add(nonce)
-        return owner_proof(token, OWNER_BRAIN_ROLE, nonce)
+        return owner_proof(token, OWNER_BRAIN_ROLE, nonce), True
+
+    def handshake(self, data) -> tuple[str | None, bool]:
+        """(the brain's proof or None, whether the session is the owner).
+        The owner token makes the session the owner; the pairing token only
+        lets the client verify this brain. Pops the owner fields."""
+        nonce = data.pop("owner_nonce", None)
+        presented = data.pop("owner_proof", None)
+        data.pop("owner_token", None)  # the old form: the raw token is no longer accepted
+        proof, ok = self._proof(self._owner_token, nonce, presented)
+        if ok:
+            return proof, True
+        if self._owner_token is not None:
+            return None, False  # the app's own brain: only its token counts
+        proof, _ = self._proof(self._pair_token, nonce, presented)
+        return proof, False
 
     def is_owner(self, data) -> bool:
         return self.owner_proof(data) is not None
@@ -144,13 +187,13 @@ class Hub:
                 raise ValueError
             if first["type"] != "session.create":
                 raise ValueError
-            proof = self.owner_proof(first["data"])  # pops the owner fields before anything sees the data
+            proof, owner = self.handshake(first["data"])  # pops the owner fields before anything sees the data
             if proof is None and self.owner_only:
                 # The app's brain: another local process or user gets no
                 # session, so no planning on the user's keys and no notes.
                 await ws.close(1008, "this brain serves only the app that started it")
                 return
-            s.owner = proof is not None
+            s.owner = owner
             s.owner_proof = proof
             await s.create(first["data"])
             self.sessions.add(s)
@@ -292,16 +335,31 @@ def ws_logger() -> logging.Logger:
 
 
 async def serve(host, port, cfg):
-    hub = Hub(cfg, owner_token=take_owner_token())
+    owner_token = take_owner_token()
+    hub = Hub(cfg, owner_token=owner_token)
     path = socket_path(port)
-    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
-        if sys.platform == "win32":
-            control = await _start_windows_control(hub, path)
-        else:
-            control = await asyncio.start_unix_server(hub.control, path)
-        async with control:
-            try:
-                await asyncio.Future()
-            finally:
-                # Before the control server closes: it would wait for them.
-                await hub.cancel_control()
+    pair_file = None
+    try:
+        async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+            if owner_token is None:
+                # Only once the port is this brain's: a second brain that
+                # fails to bind must not replace, then remove, the running
+                # brain's pairing file.
+                hub._pair_token, pair_file = write_pair_token(port)
+            await _serve(hub, path)
+    finally:
+        if pair_file is not None:
+            pair_file.unlink(missing_ok=True)
+
+
+async def _serve(hub, path):
+    if sys.platform == "win32":
+        control = await _start_windows_control(hub, path)
+    else:
+        control = await asyncio.start_unix_server(hub.control, path)
+    async with control:
+        try:
+            await asyncio.Future()
+        finally:
+            # Before the control server closes: it would wait for them.
+            await hub.cancel_control()

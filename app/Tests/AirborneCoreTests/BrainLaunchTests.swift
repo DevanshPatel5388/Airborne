@@ -119,6 +119,72 @@ import Testing
         #expect(BrainLaunch.localEndpoint("not a url") == nil)
     }
 
+    /// A temporary stand-in for ~/.airborne; the caller removes it.
+    func pairingFolder() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pairing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return dir
+    }
+
+    func writePairing(_ text: String, port: Int, in dir: URL, mode: Int = 0o600) throws {
+        let file = dir.appendingPathComponent("pair-\(port).token")
+        try Data(text.utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+    }
+
+    @Test func pairingTokenIsReadOnlyFromAPrivateRegularFile() throws {
+        let dir = try pairingFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let token = String(repeating: "0a", count: 32)
+        #expect(BrainLaunch.pairingToken(port: 8765, directory: dir) == nil)  // no file
+        try writePairing(token + "\n", port: 8765, in: dir)
+        #expect(BrainLaunch.pairingToken(port: 8765, directory: dir) == token)
+        #expect(BrainLaunch.pairingToken(port: 8766, directory: dir) == nil)  // another port's file
+        for mode in [0o640, 0o604, 0o620, 0o666] {
+            try writePairing(token + "\n", port: 8765, in: dir, mode: mode)
+            #expect(BrainLaunch.pairingToken(port: 8765, directory: dir) == nil, "\(mode)")
+        }
+        // A link to a valid file, and a folder.
+        try writePairing(token + "\n", port: 1, in: dir)
+        try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("pair-2.token"),
+                                                   withDestinationURL: dir.appendingPathComponent("pair-1.token"))
+        #expect(BrainLaunch.pairingToken(port: 1, directory: dir) == token)
+        #expect(BrainLaunch.pairingToken(port: 2, directory: dir) == nil)
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("pair-3.token"), withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        #expect(BrainLaunch.pairingToken(port: 3, directory: dir) == nil)
+    }
+
+    @Test func pairingTokenIsExactly64HexCharacters() throws {
+        let dir = try pairingFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let token = String(repeating: "0a", count: 32)
+        for bad in ["", "\n", String(token.dropLast()), String(token.dropLast()) + "\n", token + "0", token + "\n\n", token + " ",
+                    " " + token, String(token.dropLast()) + "g", token + "\n" + token] {
+            try writePairing(bad, port: 8765, in: dir)
+            #expect(BrainLaunch.pairingToken(port: 8765, directory: dir) == nil)
+        }
+        try writePairing(token, port: 8765, in: dir)
+        #expect(BrainLaunch.pairingToken(port: 8765, directory: dir) == token)  // the newline may be missing
+    }
+
+    @Test func onlyABrainOnThisMacIsPaired() throws {
+        let dir = try pairingFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let token = String(repeating: "0a", count: 32)
+        try writePairing(token + "\n", port: 8765, in: dir)
+        func paired(_ url: String) throws -> (url: URL, token: String)? {
+            BrainLaunch.pairedConnection(for: try #require(URL(string: url)), directory: dir)
+        }
+        let here = try paired("ws://127.0.0.1:8765/v1/session")
+        #expect(here?.token == token && here?.url.absoluteString == "ws://127.0.0.1:8765/v1/session")
+        // The name could resolve to another listener on [::1].
+        #expect(try paired("ws://localhost:8765/v1/session")?.url.absoluteString == "ws://127.0.0.1:8765/v1/session")
+        #expect(try paired("ws://[::1]:8765/v1/session")?.token == token)
+        #expect(try paired("ws://127.0.0.1:8766/v1/session") == nil)
+        #expect(try paired("wss://brain.example.com:8765/v1/session") == nil)
+    }
+
     let app = "/src/airborne/app/build/Airborne.app"
 
     func command(_ install: BrainLaunch.Install?, files: Set<String>) throws -> BrainLaunch.Command {
@@ -197,7 +263,13 @@ import Testing
         #expect(BrainLaunch.Voice.staysLocal(brainReported: new.voice_local))
         let old = try JSONDecoder().decode(SessionCreated.self, from: Data(#"{"session":"s","brain":"b"}"#.utf8))
         #expect(old.voice_local == nil && !BrainLaunch.Voice.staysLocal(brainReported: old.voice_local))
-
+        // The self-hosted servers off this Mac come the same way.
+        #expect(new.remote_hosts == nil && old.remote_hosts == nil)
+        let hosts = try JSONDecoder().decode(SessionCreated.self,
+                                             from: Data(#"{"session":"s","brain":"b","remote_hosts":["gpu-box.lan"]}"#.utf8))
+        #expect(hosts.remote_hosts == ["gpu-box.lan"])
+        let none = try JSONDecoder().decode(SessionCreated.self, from: Data(#"{"session":"s","brain":"b","remote_hosts":[]}"#.utf8))
+        #expect(none.remote_hosts?.isEmpty == true)
     }
 
     @Test func passesTheSpeechToTextChoice() throws {

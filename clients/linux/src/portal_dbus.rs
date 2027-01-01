@@ -21,6 +21,7 @@ use zbus::zvariant::{ObjectPath, OwnedFd, OwnedObjectPath, OwnedValue, Value};
 
 use crate::input::{self, Op};
 use crate::keysyms;
+use crate::mask::SharedMasker;
 use crate::monitor;
 use crate::pixels::{self, Canvas, PixelFormat};
 use crate::portal::{self, DESTINATION, OBJECT, Stream};
@@ -316,14 +317,22 @@ pub struct PortalCapture {
     frames: Box<dyn FrameSource>,
     /// Private mode: the app instance the user picked the window for.
     target: Option<TargetBinding>,
+    /// Holds the frame while a password field shows (`mask`).
+    masker: SharedMasker,
 }
 
 impl PortalCapture {
-    pub fn new(session: Rc<PortalSession>, frames: Box<dyn FrameSource>, target: Option<TargetBinding>) -> Self {
+    pub fn new(
+        session: Rc<PortalSession>,
+        frames: Box<dyn FrameSource>,
+        target: Option<TargetBinding>,
+        masker: SharedMasker,
+    ) -> Self {
         PortalCapture {
             session,
             frames,
             target,
+            masker,
         }
     }
 
@@ -391,6 +400,8 @@ impl Capture for PortalCapture {
             (true, Some(t)) if self.session.stream.source_type == Some(portal::SOURCE_WINDOW) => Some(t),
             (true, _) => return Err("Private mode without a window stream".into()),
         };
+        // Asked after the picture was taken: Wayland gives no place to black out.
+        self.masker.borrow_mut().nothing_to_hide()?;
         let canvas = canvas.fit_width(pixels::frame_width());
         Ok(Frame {
             jpeg: canvas.jpeg(pixels::JPEG_QUALITY)?,
@@ -418,6 +429,12 @@ impl RemoteInput {
 impl Input for RemoteInput {
     fn name(&self) -> &'static str {
         "portal-remote-desktop"
+    }
+
+    /// The compositor sends it to whatever is under the pointer or has the
+    /// focus, and does not say which window that is.
+    fn confines_drive(&self) -> bool {
+        false
     }
 
     fn post(

@@ -332,7 +332,7 @@ def test_cumulative_usage_becomes_deltas():
 
 
 def _session(owner=True, **cfg):
-    s = Session(Config(provider="fake:scripted", decider="local", grounder="", **cfg))
+    s = Session(Config(provider="fake:scripted", decider="fake", grounder="", **cfg))
     s.owner = owner
     s.emit = AsyncMock()
     return s

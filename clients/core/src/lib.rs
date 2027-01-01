@@ -15,6 +15,7 @@ pub mod lines;
 pub mod mask;
 pub mod media;
 pub mod owner;
+pub mod pairing;
 pub mod plan;
 pub mod privacy;
 pub use airborne_protocol as protocol;

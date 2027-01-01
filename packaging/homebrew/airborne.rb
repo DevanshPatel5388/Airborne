@@ -10,7 +10,7 @@ cask "airborne" do
       verified: "github.com/DevanshPatel5388/Airborne/"
   name "Airborne"
   desc "Open-source voice and screen agent that clicks and types in your apps"
-  homepage "https://airborne.run/"
+  homepage "https://github.com/DevanshPatel5388/Airborne"
 
   livecheck do
     url :url

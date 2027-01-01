@@ -224,8 +224,10 @@ const PROBE_WAIT: Duration = Duration::from_secs(1);
 /// that brain must prove it. Otherwise,
 /// in an install, start the bundled brain with a fresh owner token when
 /// nothing listens at `url`, or on the next free port when another program
-/// (not a Airborne brain) holds it. A Airborne brain someone else runs is
-/// used as it is, unverified. Outside an install nothing is started.
+/// (not a Airborne brain) holds it. A Airborne brain someone else runs gets
+/// no token here: the runner looks for the pairing token of a brain started by
+/// hand, and refuses any other unless the user gave `--use-running-brain`.
+/// Outside an install nothing is started.
 pub fn ensure(url: &str, exe: &Path, wait: Duration) -> Result<Ensured, String> {
     ensure_with(url, exe, wait, owner::from_env(url))
 }
@@ -272,8 +274,8 @@ pub fn ensure_with(url: &str, exe: &Path, wait: Duration, launcher: Option<Strin
 
 /// The hint added to "cannot reach the brain" when this client did not
 /// start one (no bundled brain next to it, or a brain that stopped).
-pub const START_HINT: &str = "Start the brain first: run airborne-brain.cmd in another terminal and leave it open, \
-     or start Airborne from the Start menu. If you pass --brain with another port, give the brain the same port \
+pub const START_HINT: &str = "Start the brain first: run airborne-brain.cmd in another terminal, leave it open, and \
+     run this command again, or start Airborne from the Start menu. If you pass --brain with another port, give the brain the same port \
      (airborne-brain.cmd --port N).";
 
 #[cfg(test)]

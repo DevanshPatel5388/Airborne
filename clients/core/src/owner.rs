@@ -107,7 +107,7 @@ pub enum Place {
     /// program, and this note says so.
     Start { addr: SocketAddr, moved: Option<String> },
     /// A Airborne brain someone else runs answers at the asked address: use
-    /// it, unverified.
+    /// it, unverified (the runner refuses it without `--use-running-brain`).
     Use(SocketAddr),
 }
 

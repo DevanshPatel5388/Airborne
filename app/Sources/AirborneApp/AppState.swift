@@ -177,6 +177,9 @@ final class AppState: ObservableObject {
     /// on). Off: Airborne asks only before quitting an app or closing a window
     /// or tab. Sent to the brain in session.create.
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
+    /// Settings > Agents: other programs on this Mac (MCP clients) may use the
+    /// brain's session. Off by default: session.create then says `agents.off`.
+    @Published var otherAgents: Bool { didSet { defaults.set(otherAgents, forKey: "otherAgents"); captureChanged(oldValue != otherAgents) } }
     @Published var countdown: Int {
         didSet {
             let clamped = min(10, max(1, countdown))
@@ -376,6 +379,8 @@ final class AppState: ObservableObject {
     let defaults: UserDefaults
     let overlay = OverlayController()
     let brain = BrainProcess()
+    /// Where a brain started by hand keeps its pairing token; replaced in tests.
+    var pairingDirectory: URL = BrainLaunch.pairingDirectory
     /// Keychain read for the brain we start; `--self-test` reads nothing.
     var brainKeys: ([String]) -> [String: String] = { KeychainStore.keys(for: $0) }
     /// The account names saved in the Keychain (no values); `--self-test` lists none.
@@ -493,6 +498,7 @@ final class AppState: ObservableObject {
         }
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
+        otherAgents = d.bool(forKey: "otherAgents")  // off unless turned on
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
@@ -521,10 +527,14 @@ final class AppState: ObservableObject {
         tasks = HistoryStore.load()
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
-        // Live on, or a new company, asks again.
+        // Live on, or a new company, asks again. That screen never named a
+        // brain the app did not start, so such a brain asks again too.
         consent = Disclosure.Consent.load(stored: d.stringArray(forKey: "disclosureRecipients"),
                                           legacyAccepted: d.bool(forKey: "disclosureAccepted"),
-                                          legacyRecipients: { self.recipients(includeLive: false) })
+                                          legacyRecipients: {
+                                              let brain = self.unstartedBrain
+                                              return self.recipients(includeLive: false).filter { $0 != brain }
+                                          })
         if d.object(forKey: "disclosureAccepted") != nil {
             d.set(consent.stored, forKey: "disclosureRecipients")
             d.removeObject(forKey: "disclosureAccepted")
@@ -560,11 +570,33 @@ final class AppState: ObservableObject {
     /// Mac). A brain the app did not start can use other companies than the
     /// settings say, so the disclosure names these too (public #1250).
     @Published var brainReportsSpecs: [String] = []
+    /// The self-hosted servers off this Mac the connected brain reported
+    /// (`session.created.remote_hosts`); empty before it says so or for an older brain.
+    @Published var brainReportsRemoteHosts: [String] = []
+
+    /// "the brain at HOST" when the session goes to a brain this app did not
+    /// start (Start the brain automatically is off, or the brain URL is not a
+    /// local one) and that has no valid pairing file: it cannot prove who it
+    /// is, so it is a recipient of its own that the user accepts by host before
+    /// the app connects. nil for the brain this app starts, for one on this Mac
+    /// with a pairing file (`openSession` makes it prove the token), and for an
+    /// address that is not valid.
+    var unstartedBrain: String? {
+        guard let url = BrainLaunch.sessionURL(brainURL), let host = url.host, !host.isEmpty else { return nil }
+        if autoStartBrain, BrainLaunch.localEndpoint(url.absoluteString) != nil { return nil }
+        if brain.ownerConnection(for: url) != nil { return nil }  // still ours, though auto-start is off now
+        if BrainLaunch.pairedConnection(for: url, directory: pairingDirectory) != nil { return nil }
+        return Disclosure.unstartedBrain(host: host)
+    }
 
     /// True only when the connected brain reported that the voice stays on
     /// this Mac: what the disclosure says, and what drops the Live model's
     /// company from the recipients. The setting alone never counts.
     var voiceStaysLocal: Bool { BrainLaunch.Voice.staysLocal(brainReported: brainReportsVoiceLocal) }
+
+    /// Whether the app may write "your voice stays on this Mac": never with a
+    /// brain it did not start, which receives the voice itself.
+    var saysVoiceStays: Bool { voiceStaysLocal && unstartedBrain == nil }
 
     /// "Voice stays on this Mac" turned on or off: Live streams the microphone
     /// to its model, so turning it on ends Live; then restart our brain.
@@ -578,13 +610,15 @@ final class AppState: ObservableObject {
 
     /// Who receives data: the model's company, the Live model's (only while
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
-    /// safety check), and whoever the connected brain reported it uses.
+    /// safety check), whoever the connected brain reported it uses, and the
+    /// brain itself when this app did not start it.
     func recipients(includeLive: Bool) -> [String] {
         Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
-                              baseURL: { self.brainBaseURL(vendor: $0) })
+                              baseURL: { self.brainBaseURL(vendor: $0) },
+                              remoteHosts: brainReportsRemoteHosts, brain: unstartedBrain)
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
@@ -614,12 +648,17 @@ final class AppState: ObservableObject {
     }
 
     /// Who receives per-app notes (the planner only), named like the disclosure.
+    /// With a local model by these settings, the servers the brain reported and
+    /// a brain the app did not start are named: the notes may go there.
     var notesRecipient: String? {
-        Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
+        if let planner = Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL) { return planner }
+        let others = Disclosure.ownServers(brainReportsRemoteHosts) + [unstartedBrain].compactMap { $0 }
+        return others.isEmpty ? nil : Disclosure.list(others)
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: saysVoiceStays, memoryOn: companion.memoryEnabled,
+                            brain: unstartedBrain)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -629,10 +668,14 @@ final class AppState: ObservableObject {
         MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live)
     }
 
+    /// Data is going out now. A brain this app did not start gets the frames
+    /// all the time it is connected, not only when the user asks.
+    var sendingNow: Bool { menuBarActivity.isActive || (status == .connected && unstartedBrain != nil) }
+
     /// The streaming indicator line, while connected.
     var sendingText: String {
         Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
+                             active: sendingNow, voiceLocal: saysVoiceStays)
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Airborne.
@@ -671,7 +714,7 @@ final class AppState: ObservableObject {
 
     var menuBarTitle: String {
         Disclosure.menuBarTitle(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                                active: menuBarActivity.isActive)
+                                active: sendingNow)
     }
 
     /// What the session gets: Demo forces dry run whatever the mode switch says.
@@ -745,7 +788,18 @@ final class AppState: ObservableObject {
         session = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
         brainReportsSpecs = []
+        brainReportsRemoteHosts = []
         brainReportsDecider = nil
+        // A cleartext link to another computer is refused before the
+        // disclosure: there is nothing to agree to.
+        if let url = BrainLaunch.sessionURL(brainURL), !BrainLaunch.linkAllowed(url) {
+            let why = BrainLaunch.cleartextRefusal
+            status = .unreachable(why)
+            brainNote = why
+            failPending(why)
+            endLiveWithoutSession()
+            return
+        }
         // Nothing is captured or sent before the user accepted the disclosure.
         // The first look is the one exception: it captures nothing, its brain
         // runs the Demo model with no keys on this Mac (OnboardingFlow.firstLookAllowed).
@@ -908,6 +962,10 @@ final class AppState: ObservableObject {
             endLiveWithoutSession()
             if reconnectAttempt > 0 { recover(after: why) }
             return
+        } else if let paired = BrainLaunch.pairedConnection(for: url, directory: pairingDirectory) {
+            // Started by hand on this Mac: it must prove the pairing token.
+            cfg.brainURL = paired.url
+            cfg.ownerToken = paired.token
         } else {
             cfg.brainURL = url
         }
@@ -916,6 +974,7 @@ final class AppState: ObservableObject {
         cfg.captureMode = captureMode
         cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
         cfg.confirmations = confirmRisky
+        cfg.refuseOtherAgents = !otherAgents
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
@@ -955,6 +1014,7 @@ final class AppState: ObservableObject {
             let stt = created.voice_local == true
                 ? nil : created.stt ?? (reportsJobs ? Disclosure.unknownSpeechSpec : nil)
             self.brainReportsSpecs = [created.provider, created.decider, stt].compactMap { $0 }
+            self.brainReportsRemoteHosts = created.remote_hosts ?? []
             // The brain sends screen, text or audio to a company the user
             // has not accepted (a hand-started brain with a key in its shell,
             // or a safety checker set outside the config file the app reads):

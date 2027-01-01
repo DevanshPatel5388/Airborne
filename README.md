@@ -47,7 +47,7 @@ Version 0.3.0 (17 Dec 2026) ships for Mac, Windows and Linux. Mac: macOS 14 or l
 One line in Terminal (checks the SHA-256 before it installs anything, no sudo):
 
 ```bash
-curl -fsSL https://github.com/DevanshPatel5388/Airborne/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/DevanshPatel5388/Airborne/main/docs/install.sh | sh
 ```
 
 Homebrew is not published yet. Use the one-line installer or the DMG above.
@@ -76,7 +76,7 @@ You can ask an AI coding agent to install Airborne. The agent can download and b
 Steps for the agent:
 
 ```bash
-curl -fsSL https://github.com/DevanshPatel5388/Airborne/install.sh | sh      # checks the SHA-256, installs Airborne.app, opens it
+curl -fsSL https://raw.githubusercontent.com/DevanshPatel5388/Airborne/main/docs/install.sh | sh      # checks the SHA-256, installs Airborne.app, opens it
 # or, from source:
 git clone https://github.com/DevanshPatel5388/Airborne && cd Airborne && make app && open app/build/Airborne.app
 ```
@@ -356,6 +356,8 @@ Claude Code:
 claude mcp add airborne -- airborne mcp
 ```
 
+In the Mac app this is off until you allow it: open Settings > Agents and turn on "Let other agents give Airborne tasks". While it is on, other programs running as you can see the screen Airborne sees and act through it in its current mode. A caller can pick only a safety checker you configured, never a weaker one.
+
 Codex (`~/.codex/config.toml`):
 
 ```toml
@@ -501,7 +503,7 @@ For models that use a 0–1000 grid, Guide scales each point of a pen or marker 
 
 While Airborne runs, it streams your screen to the model you pick, like other screen agents. The first time, one screen says so before any frame is sent: "Airborne sends your screen, your voice and the text of the app you are using to <provider>, while it is running." You accept it once. While it is connected, the menu bar shows what goes where: "Screen → OpenAI" while it works for you, "Shared with OpenAI when you ask" while idle, and "OpenRouter (Google model)" when a router passes your request on.
 
-The Windows and Linux previews do the same in the terminal. A run with `--text` prints the hosted services the brain reports and waits for Enter before the first frame; `--yes` accepts on the command line. The answer is kept in `~/.airborne/client-consent.json`, and a run that names a service you have not accepted asks again. A run without `--text` only checks the connection and sends no frame. `--fake` sends a test image, never your screen, and does not ask.
+The Windows and Linux previews do the same in the terminal. A run with `--text` prints the hosted services the brain reports and waits for Enter before the first frame; `--yes` accepts on the command line. The answer is kept in `~/.airborne/client-consent.json`, and a run that names a service you have not accepted asks again. A brain you start by hand with `airborne serve` writes a pairing token to `~/.airborne/pair-<port>.token`, readable only by you, and removes it when it stops. A client on the same computer reads it, proves it to the brain and checks the brain's answer, so such a brain counts as yours. A brain with no pairing file (an older one, or another program on that port) cannot prove what it is: the run is refused unless you add `--use-running-brain`, and then it asks on every run, whatever was accepted before and whatever `--yes` says. A run without `--text` only checks the connection and sends no frame. `--fake` sends a test image, never your screen, and does not ask.
 
 | What | Whole screen (default) | Private mode (one app) |
 |---|---|---|
@@ -523,6 +525,7 @@ A local model keeps it all on your Mac. Settings > Privacy switches between the 
 Airborne acts for you and stays out of your way, and you can always stop it:
 
 - **Background by default in the app.** It acts in your apps while your pointer stays put. Dry-run (plans, posts nothing) and Drive (real mouse and keyboard, its own opt-in in Settings) are one click away. The command line stays dry-run unless you pass `--live` and confirm.
+- **Asks when it cannot tell what a click hits.** With the offline safety checker (the default without a key), or when a hosted checker does not answer, nobody has looked at the screen. A click on something the accessibility tree does not name then asks, once per task and app. Set `risk_unknown_clicks = "always"` in `~/.airborne/config.toml` (or `AIRBORNE_RISK_UNKNOWN_CLICKS=always`) to be asked for every such click. A checker that sees the screenshot removes these questions. Opening a link to a site you did not name yourself asks too, unless it is a known search site. A front page asks as well, because a site's name alone can carry data out, and a site named only in a task that the Live model or another agent wrote does not count as named by you; and so does typing into a password or code field. The clients check that one a second time: text for a password field is typed only when the brain marks the line as approved by you. Pasting into a terminal asks as well, since the brain does not read the clipboard and a terminal can run what is pasted.
 - **Asks only before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first, and so do quitting an app and closing a window or tab. Settings > Safety turns these confirmations off; quitting an app and closing a window or tab still ask.
 - **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
 - **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it. With a gamepad, head pointer or other assistive pointer, set Settings > Safety > Pointer tolerance to Assistive: pointer drift no longer counts as taking over, while a deliberate move, a click or a key still does.

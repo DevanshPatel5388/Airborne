@@ -94,6 +94,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "risk_threshold",
         "risk_timeout_s",
         "risk_fast_path",
+        "risk_unknown_clicks",
         "confirmations",
         "drive_allowed",
         "pointer",
@@ -227,6 +228,10 @@ class Config:
     # skips the decider call; pixel lines never do (docs/safety.md layer 4).
     # False: every mutating command waits for the decider.
     risk_fast_path: bool = True
+    # A click on a target nobody can name, scored by a safety check that
+    # cannot see the screen, asks. "once": one yes covers the task's later
+    # such clicks in the same app. "always": every one of them asks.
+    risk_unknown_clicks: str = "once"
     # Ask before irreversible, high-risk actions (send, delete, pay,
     # credentials). False: ask only before quit and close shortcuts; deny
     # rules still apply. Only the app
@@ -614,6 +619,13 @@ def load_config(
         )
     if cfg.frames_per_turn < 1:
         raise ConfigError("frames_per_turn must be at least 1 (check AIRBORNE_FRAMES_PER_TURN or the config file)")
+    clicks = str(cfg.risk_unknown_clicks or "once").strip().lower()
+    if clicks not in ("once", "always"):
+        raise ConfigError(
+            f'risk_unknown_clicks must be "once" or "always", got {cfg.risk_unknown_clicks!r} '
+            "(check AIRBORNE_RISK_UNKNOWN_CLICKS or the config file)"
+        )
+    cfg.risk_unknown_clicks = clicks
     early = str(cfg.stt_early or "auto").strip().lower()
     if early not in ("auto", "on", "off"):
         raise ConfigError(

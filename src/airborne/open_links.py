@@ -59,3 +59,61 @@ def link_error(name: str) -> str | None:
     except ValueError:
         return INVALID
     return None
+
+
+# Search and reference sites: what a link sends there goes to that site, not
+# to whoever wrote the page the model read. Exact hosts only.
+KNOWN_HOSTS = frozenset(
+    {
+        "google.com",
+        "www.google.com",
+        "maps.google.com",
+        "duckduckgo.com",
+        "www.bing.com",
+        "bing.com",
+        "search.brave.com",
+        "www.youtube.com",
+        "youtube.com",
+        "wikipedia.org",
+        "en.wikipedia.org",
+    }
+)
+
+
+def _named(host: str, request: str) -> bool:
+    """The user's own words name this host, in full (`github.com`, with or
+    without www), not as part of a longer name (`github.com.evil.io`,
+    `notgithub.com`)."""
+    host = host.removeprefix("www.")
+    return bool(host and re.search(rf"(?<![\w.-]){re.escape(host)}(?![\w-]|\.[\w-])", request, re.I))
+
+
+def link_asks(name: str, request: str = "") -> str:
+    """Why opening this link asks first, or "" (also for app and folder
+    names, and mailto drafts, which send nothing by themselves).
+
+    A link can carry what the model read on screen to any server, in its
+    query, its path or its host name. It runs without asking only when it
+    goes to a search or reference site (KNOWN_HOSTS) or to a host the
+    user's request names. A front page is no exception: whoever owns
+    `a1b2c3d4.com` reads the name itself. `request` must be the user's own
+    words, never text a model or another agent wrote. A link the
+    private-data filter would change always asks."""
+    name = name.strip()
+    if not SCHEME.match(name) or name.partition(":")[0].lower() not in ("http", "https"):
+        return ""
+    try:
+        url = urlsplit(name)
+        host = (url.hostname or "").lower()
+        port = url.port  # raises on a bad port
+    except ValueError:
+        return "opens a link that cannot be read"
+    from .shield.text import has_private
+
+    if has_private(unquote(name)) or has_private(unquote(name.replace("+", " "))):
+        return f"opens a link to {host} that contains what looks like private data"
+    if host in KNOWN_HOSTS and port is None:
+        return ""
+    if _named(host, request):
+        return ""
+    return f"opens a link to {host}, a site your request did not name, and a link can carry data out"

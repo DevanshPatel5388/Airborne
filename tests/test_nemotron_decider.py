@@ -145,7 +145,7 @@ def test_gate_asks_on_bad_output(reply):
     # A neutral click the offline check alone would allow: a malformed reply
     # must not fall back to it, and must never read as "no risk".
     cmd, task = parse_line("click 500 300"), "Task: open the weather app"
-    assert asyncio.run(SafetyGate(platform="macos").check(cmd, None, task)).action == "allow"
+    assert asyncio.run(SafetyGate(platform="macos").check(cmd, None, task)).risk == 0.0
     with server(reply):
         v = asyncio.run(SafetyGate(NemotronDecider(), platform="macos").check(cmd, None, task))
     assert v.action == "confirm" and v.risk is None

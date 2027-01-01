@@ -347,4 +347,49 @@ import Testing
         #expect(Disclosure.baseURL(vendor: "ollama", env: [:], configText: "base_urls.ollama = \"http://a/v1\"\n")
             == "http://a/v1")
     }
+
+    /// Self-hosted servers off this Mac (`session.created.remote_hosts`) are recipients.
+    @Test func reportedRemoteServersAreNamedAndNeedTheirOwnConsent() {
+        func local(_ hosts: [String], baseURL: String? = nil) -> [String] {
+            Disclosure.recipients(provider: "Local", liveProvider: nil, openAIKey: false, localBaseURL: baseURL, remoteHosts: hosts)
+        }
+        #expect(local([]).isEmpty)
+        #expect(local(["gpu-box.lan"]) == ["your own server at gpu-box.lan"])
+        let text = Disclosure.firstRun(recipients: local(["gpu-box.lan", "stt.lan"]))
+        #expect(text.contains("to your own server at gpu-box.lan and your own server at stt.lan,") && !text.contains("this Mac"))
+        #expect(Disclosure.menuBarTitle(capture: .screen, targetApp: nil, recipients: local(["gpu-box.lan"])) != "Stays on this Mac")
+        // The host the settings already name is not named twice.
+        #expect(local(["gpu-box.lan"], baseURL: "http://GPU-box.lan:11434/v1").count == 1)
+        // Consent covers only the hosts it named.
+        var consent = Disclosure.Consent()
+        consent.accept(local([]))
+        #expect(!consent.covers(local(["gpu-box.lan"])))
+        consent.accept(local(["gpu-box.lan"]))
+        #expect(consent.covers(local(["gpu-box.lan"])) && !consent.covers(local(["other.lan"])))
+    }
+
+    /// The hosts are text from the brain: only hostname characters are shown,
+    /// and a host that cannot be shown is still a recipient.
+    @Test func reportedHostsAreUntrustedText() {
+        #expect(Disclosure.ownServers(["GPU-box.lan"]) == ["your own server at gpu-box.lan"])
+        #expect(Disclosure.ownServers(["a.lan\n (safe)", "fd00::5"]) == ["your own server at a.lansafe", "your own server at fd00::5"])
+        #expect(Disclosure.ownServers(["a.lan", "a.lan"]) == ["your own server at a.lan"])
+        #expect(Disclosure.ownServers(["", "\u{202E}!"]) == ["your own server at an unknown address"])
+        let many = Disclosure.ownServers((0..<20).map { "h\($0).lan" })
+        #expect(many.count == 9 && many.last == "other servers of yours")
+    }
+
+    /// A brain the app did not start is a recipient by its host, and the screen says it is not verified.
+    @Test func anUnstartedBrainIsNamedAsUnverified() {
+        let brain = Disclosure.unstartedBrain(host: "GPU-box.lan")
+        #expect(brain == "the brain at gpu-box.lan")
+        let to = Disclosure.recipients(provider: "OpenAI", liveProvider: nil, openAIKey: false, brain: brain)
+        #expect(to == ["OpenAI", "the brain at gpu-box.lan"])
+        #expect(Disclosure.firstRun(recipients: to, brain: brain)
+            == "Airborne sends your screen, your voice and the text of the app you are using to OpenAI and the brain at gpu-box.lan, while it is running. "
+            + "Airborne did not start the brain at gpu-box.lan and has not verified it. Continue only if you trust it.")
+        var consent = Disclosure.Consent()
+        consent.accept(to)
+        #expect(consent.covers(to) && !consent.covers([Disclosure.unstartedBrain(host: "other.lan")]))
+    }
 }

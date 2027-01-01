@@ -10,6 +10,7 @@ import Testing
         cfg.driveConsent = true
         cfg.captureEnabled = false
         let session = ClientSession(config: cfg)
+        session.brainVerified = true  // as after session.created
         session.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": "Thinking"]))
         #expect(session.inFlight == nil && session.queue.isEmpty)
         session.userInput(.interrupt)
@@ -26,6 +27,7 @@ import Testing
         var config = SessionConfig()
         config.mode = .dryRun
         let s = ClientSession(config: config)
+        s.brainVerified = true  // as after session.created
         let tap = UserInputTap(clock: s.clock)
         tap.agentBusy = { s.acceptsTakeover }
         tap.onDecision = { d, _ in s.userInput(d) }
@@ -51,6 +53,7 @@ import Testing
             var config = SessionConfig()
             config.mode = mode
             let s = ClientSession(config: config)
+            s.brainVerified = true  // as after session.created
             #expect(!s.acceptsTakeover)
             s.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": "Thinking"]))
             #expect(s.acceptsTakeover == (mode == .dryRun || mode == .drive))

@@ -164,6 +164,7 @@ fn client_payloads_fit_the_spec() {
                 role: "field".into(),
                 title: "Text editor".into(),
                 context: None,
+                secure: Some(true),
                 after_cmd: Some("c_1".into()),
             }),
         },

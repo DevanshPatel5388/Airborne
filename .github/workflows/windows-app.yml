@@ -133,7 +133,9 @@ jobs:
           retention-days: 90
 
   # A tag windows-*: the same installer, tested above, as a download anyone
-  # can open. Not signed, so it is marked as a pre-release.
+  # can open. Not signed, so it is marked as a pre-release. It carries a build
+  # provenance attestation (gh attestation verify <file> --repo <this repo>),
+  # and a file that is already on the release is never replaced.
   release:
     name: release
     if: startsWith(github.ref, 'refs/tags/windows-')
@@ -141,21 +143,41 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: write       # the release
+      id-token: write       # provenance signing
+      attestations: write   # provenance storage
+      actions: read         # this run's installer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - name: The installer of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Airborne-installer --dir out
+          cd out
+          sha256sum -- *.msi > SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: out/*.msi
       - name: Release with the installer
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --name Airborne-installer --dir out
           cd out
-          sha256sum -- *.msi > SHA256SUMS.txt
           export GH_REPO="$GITHUB_REPOSITORY"
           # Publishing a release on GitHub makes the tag: then it is there already.
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --prerelease \
             --title "Airborne for Windows ($TAG)" --notes-file ../docs/release-notes/windows.md
-          gh release upload "$TAG" ./*.msi SHA256SUMS.txt --clobber
+          # Never over a file people may already have downloaded: a re-run
+          # of this tag fails here instead of swapping the installer.
+          have="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          for f in ./*.msi SHA256SUMS.txt; do
+            if printf '%s\n' "$have" | grep -qxF "$(basename "$f")"; then
+              echo "::error::$TAG already has $(basename "$f"); not replacing it. Use a new tag."
+              exit 1
+            fi
+          done
+          gh release upload "$TAG" ./*.msi SHA256SUMS.txt

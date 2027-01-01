@@ -139,6 +139,9 @@ struct RecordingAx {
 }
 
 impl Accessibility for RecordingAx {
+    fn typing_secure(&mut self, target: Option<TargetBinding>) -> Option<bool> {
+        self.inner.typing_secure(target)
+    }
     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.reads.borrow_mut().push(target);
         let t = self.inner.tree(target, region, frame)?;

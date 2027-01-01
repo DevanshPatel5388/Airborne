@@ -95,6 +95,7 @@ struct CompanionRecoveryTests {
     @Test func aLongErrorFitsTheCompanionAndTheCardHasItAll() throws {
         let (state, _, _) = app()
         let s = session(state)
+        s.brainVerified = true  // as after session.created
         state.showAnswer("The invoice total is 120 EUR.")
         #expect(!state.answerIsProblem)
         let message = "Task failed: ProviderError: HTTP 429 from api.example.com: rate limit reached for requests per minute"

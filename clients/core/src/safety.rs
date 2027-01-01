@@ -169,9 +169,31 @@ pub enum ConfirmPolicy {
     Window,
 }
 
+/// Drive in a session bound to one app, on a backend that cannot keep real
+/// input inside that app (`Input::confines_drive`).
+pub const DRIVE_NOT_CONFINED: &str = "drive mode cannot be used with --private here: real clicks go to whatever \
+     window is under the pointer and real keys to whatever has focus, so they cannot be kept inside that app. Use \
+     --mode background with --private to act only in that app, or --mode drive without --private, which shares \
+     your full screen";
+
+/// Refuse Drive bound to one app when the backend cannot keep input in it.
+pub fn check_drive_target(mode: Mode, bound: bool, confined: bool) -> Result<(), &'static str> {
+    if mode == Mode::Drive && bound && !confined {
+        return Err(DRIVE_NOT_CONFINED);
+    }
+    Ok(())
+}
+
 /// May a command with `cmd_mode` run in a session in `session_mode`?
-/// Err is the `bad_command` reason sent back.
-pub fn check_mode(session_mode: Mode, cmd_mode: Option<Mode>, drive_consent: bool, bound: bool) -> Result<(), String> {
+/// `bound`: the session has a target app. `confined`: the input backend keeps
+/// Drive input inside it. Err is the `bad_command` reason sent back.
+pub fn check_mode(
+    session_mode: Mode,
+    cmd_mode: Option<Mode>,
+    drive_consent: bool,
+    bound: bool,
+    confined: bool,
+) -> Result<(), String> {
     if let Some(m) = cmd_mode
         && m != session_mode
     {
@@ -189,7 +211,7 @@ pub fn check_mode(session_mode: Mode, cmd_mode: Option<Mode>, drive_consent: boo
         Mode::Background if !bound => Err("no_target_app".into()),
         Mode::Background => Ok(()),
         Mode::Drive if !drive_consent => Err("bad_command: drive needs consent".into()),
-        Mode::Drive => Ok(()),
+        Mode::Drive => check_drive_target(session_mode, bound, confined).map_err(|e| format!("bad_command: {e}")),
     }
 }
 
@@ -251,6 +273,7 @@ mod tests {
 
     #[test]
     fn modes_gate_commands() {
+        let check_mode = |s, c, consent, bound| super::check_mode(s, c, consent, bound, true);
         assert!(check_mode(Mode::DryRun, Some(Mode::DryRun), false, false).is_ok());
         assert!(check_mode(Mode::DryRun, Some(Mode::Drive), true, true).is_err());
         assert_eq!(
@@ -259,12 +282,26 @@ mod tests {
         );
         assert!(check_mode(Mode::Drive, None, false, true).is_err());
         assert!(check_mode(Mode::Drive, None, true, false).is_ok());
+        assert!(check_mode(Mode::Drive, None, true, true).is_ok());
         assert!(
             check_mode(Mode::Guide, None, true, true).is_err(),
             "guide never acts, even bound and consented"
         );
         assert!(check_mode(Mode::Guide, Some(Mode::Guide), true, true).is_err());
         assert_eq!(ConfirmPolicy::default(), ConfirmPolicy::Deny);
+    }
+
+    #[test]
+    fn drive_bound_to_an_app_needs_a_backend_that_keeps_input_in_it() {
+        let err = check_mode(Mode::Drive, None, true, true, false).unwrap_err();
+        assert!(
+            err.starts_with("bad_command: drive mode cannot be used with --private here"),
+            "{err}"
+        );
+        // Full screen binds nothing, and the other modes post no system input.
+        assert!(check_mode(Mode::Drive, None, true, false, false).is_ok());
+        assert!(check_mode(Mode::Background, None, false, true, false).is_ok());
+        assert!(check_mode(Mode::DryRun, None, false, true, false).is_ok());
     }
 
     #[test]

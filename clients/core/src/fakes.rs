@@ -100,9 +100,19 @@ pub struct FakeAccessibility {
     pub reads: Rc<RefCell<Vec<TargetBinding>>>,
     /// What `state` reports; None: nothing is.
     pub state: Rc<RefCell<Option<AppState>>>,
+    /// The next answers of `typing_secure`; the last one stays. Empty: it
+    /// cannot tell.
+    pub secure: Rc<RefCell<Vec<Option<bool>>>>,
 }
 
 impl Accessibility for FakeAccessibility {
+    fn typing_secure(&mut self, _target: Option<TargetBinding>) -> Option<bool> {
+        let mut answers = self.secure.borrow_mut();
+        if answers.len() > 1 {
+            return answers.remove(0);
+        }
+        answers.first().copied().flatten()
+    }
     fn state(&mut self, _target: Option<TargetBinding>) -> Option<AppState> {
         self.state.borrow().clone()
     }
@@ -166,6 +176,9 @@ impl Input for FakeInput {
     }
     fn name(&self) -> &'static str {
         "fake"
+    }
+    fn confines_drive(&self) -> bool {
+        true // posts nothing anywhere
     }
     fn post(
         &mut self,
@@ -236,6 +249,7 @@ pub struct FakeHandles {
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub ax_reads: Rc<RefCell<Vec<TargetBinding>>>,
     pub state: Rc<RefCell<Option<AppState>>>,
+    pub secure: Rc<RefCell<Vec<Option<bool>>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
@@ -270,6 +284,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         acted: ax.acted.clone(),
         ax_reads: ax.reads.clone(),
         state: ax.state.clone(),
+        secure: ax.secure.clone(),
         posted: input.posted.clone(),
         held: input.held.clone(),
         released: input.released.clone(),

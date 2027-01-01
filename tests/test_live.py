@@ -302,7 +302,7 @@ def test_openai_crops_cannot_outlive_their_screen(monkeypatch):
 
 
 def local_session():
-    cfg = Config(provider="fake:scripted", decider="local", grounder="", live_provider="fake:fixture")
+    cfg = Config(provider="fake:scripted", decider="fake", grounder="", live_provider="fake:fixture")
     s = Session(cfg)
     s.capabilities = {"ax.query"}
     s.ring.push(Frame(jpeg(), 1280, 831, s.clock.now()))
@@ -656,7 +656,7 @@ def test_live_voice_reaches_the_client_only_when_it_asked_for_it(data, voiced):
 @pytest.mark.parametrize("complete_after_interrupt", [False, True])
 def test_live_interruption_discards_the_unfinished_reply(complete_after_interrupt):
     async def run():
-        s = Session(Config(provider="fake:scripted", decider="local", grounder=""), ws=AsyncMock())
+        s = Session(Config(provider="fake:scripted", decider="fake", grounder=""), ws=AsyncMock())
         agent = LiveAgent(s, FakeLiveBackend(), None, None)
         try:
             await agent._on_event(LiveEvent("transcript_out", text="I was going to "))
@@ -1264,7 +1264,7 @@ def test_gemini_text_on_the_interrupted_message_does_not_start_the_next_reply():
 
     async def run():
         backend_events = [e async for e in b.events()]
-        s = Session(Config(provider="fake:scripted", decider="local", grounder=""), ws=AsyncMock())
+        s = Session(Config(provider="fake:scripted", decider="fake", grounder=""), ws=AsyncMock())
         agent = LiveAgent(s, FakeLiveBackend(), None, None)
         try:
             for e in backend_events:

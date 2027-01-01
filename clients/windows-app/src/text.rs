@@ -35,7 +35,7 @@ pub const PROVIDERS: [Provider; 4] = [
         vendor: "ollama",
         key: None,
         model: "qwen3-vl:4b-instruct",
-        hint: "Runs on this PC with Ollama, no key needed",
+        hint: "Your own Ollama server, on this PC unless you set another address. No key needed",
     },
     Provider {
         name: "Demo",
@@ -60,7 +60,10 @@ pub fn list(names: &[String]) -> String {
 
 pub fn disclosure(s: &Settings) -> String {
     let r = s.recipients();
-    let mut out = if r.is_empty() {
+    let guessed = s.guessed_server();
+    let mut out = if r.is_empty() && guessed.is_some() {
+        "Airborne reads your screen and the text of the app you are using, while a task runs.".to_string()
+    } else if r.is_empty() {
         "Airborne reads your screen and the text of the app you are using on this PC only, while a task runs."
             .to_string()
     } else {
@@ -75,6 +78,11 @@ pub fn disclosure(s: &Settings) -> String {
             list(&r)
         )
     };
+    if let Some(server) = guessed {
+        out.push_str(&format!(
+            " Your {server} server gets them to plan each step. As far as Airborne can tell, it runs on this PC."
+        ));
+    }
     if r.iter().any(|c| c == "Google") {
         out.push_str(" On its free plan Google may use what it receives to improve its products.");
     }
@@ -103,8 +111,13 @@ pub fn sending(s: &Settings, active: bool) -> String {
         (false, _) if s.speech != "gemini" && !s.live => "your screen and app text".into(),
         (false, _) => "your screen, voice and app text".into(),
     };
+    let sure = if s.guessed_server().is_some() {
+        ", as far as Airborne can tell"
+    } else {
+        ""
+    };
     match (r.is_empty(), active) {
-        (true, _) => format!("{}{} stays on this PC", what[..1].to_uppercase(), &what[1..]),
+        (true, _) => format!("{}{} stays on this PC{sure}", what[..1].to_uppercase(), &what[1..]),
         (false, true) => format!("Sending {what} to {}", list(&r)),
         (false, false) => format!("Shared with {} when you ask: {what}", list(&r)),
     }
@@ -206,6 +219,31 @@ mod tests {
         assert!(disclosure(&s).contains("your voice"));
         s.private = true;
         assert!(sending(&s, false).contains("pick an app"));
+    }
+
+    #[test]
+    fn this_pc_is_a_fact_only_when_the_brain_said_so() {
+        let mut s = Settings::default();
+        s.pick_provider("Local");
+        assert!(sending(&s, true).ends_with("stays on this PC, as far as Airborne can tell"));
+        let said = disclosure(&s);
+        assert!(
+            !said.contains("on this PC only") && said.contains("Your Ollama server gets them"),
+            "{said}"
+        );
+        s.remote_hosts = Some((s.spec(), vec![]));
+        assert_eq!(sending(&s, true), "Your screen and app text stays on this PC");
+        assert!(disclosure(&s).contains("on this PC only"));
+        s.remote_hosts = Some((s.spec(), vec!["gateway.example".into()]));
+        assert_eq!(
+            sending(&s, true),
+            "Sending your screen and app text to your own server at gateway.example"
+        );
+        let said = disclosure(&s);
+        assert!(
+            said.contains("to your own server at gateway.example") && !said.contains("this PC"),
+            "{said}"
+        );
     }
 
     #[test]

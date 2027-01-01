@@ -53,6 +53,8 @@ from ..safety.gate import (
     SafetyGate,
     Verdict,
     leaves_field_at,
+    submit_keys,
+    typed_key,
 )
 from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
@@ -120,6 +122,9 @@ FOLLOW_OPENED = (
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
 # "field" and "combobox": the roles the Rust clients (Windows, Linux) report.
+# The task text of lines a caller sends directly (MCP act, Live act, Insert):
+# no request of the user's stands behind them.
+DIRECT_COMMANDS = "Direct commands"
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
 
 
@@ -454,6 +459,10 @@ class Brain:
         self._focus: dict | None = None  # planned keyboard focus, None = unknown
         self._client_stale = False  # a line planned this turn moves focus: the client's report is old
         self._planned_held: set[str] = set()  # keys held once the planned lines have run
+        # Targets a caller resolved itself, by the line it sent (Live act:
+        # `click 812 640` came from @"Send button"): {role, title} for the
+        # gate when this turn's table names nothing under the point.
+        self._target_hints: dict[str, dict] = {}
         # Bundle id of the app in front when the turn began, until a planned
         # line may bring another forward (`_plan`); None = unknown.
         self._plan_app: str | None = None
@@ -884,6 +893,27 @@ class Brain:
         ]
         return min(hits, key=lambda h: (h[0], h[1]))[2] if hits else None
 
+    @staticmethod
+    def _marked(cmd: Command, verdict: Verdict, fast: bool = True) -> Command:
+        """The command as it goes to the executor: `ax_only` for a line that
+        took the fast path, `confirmed` for one the user approved."""
+        extra = {}
+        if fast and verdict.fast:
+            extra["ax_only"] = True
+        if verdict.confirmed:
+            extra["confirmed"] = True
+        return replace(cmd, args={**cmd.args, **extra}) if extra else cmd
+
+    def _request(self) -> str:
+        """The user's own words for the gate's link rule: the task, or ""
+        for direct commands (MCP act, Live act, Insert), which have none, and
+        for a task whose text the Live model or an MCP client wrote
+        (`user_request` False): a site named there was not named by the user."""
+        task = getattr(self, "task", "")
+        if task == DIRECT_COMMANDS or not getattr(self, "user_request", True):
+            return ""
+        return task
+
     def _under(self, cmd: Command) -> str:
         """For a pixel click, the smallest element of this turn's table under
         the point (`button "Delete selected"`); "" when there is no table, no
@@ -940,6 +970,15 @@ class Brain:
         app, focus_before = self._plan_app, self._focus
         out: list[dict | None] = []
         focus_key = (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS)) or (v == "hold" and a.get("key") in FOCUS_KEYS)
+        # Control+M, Control+J and Control+O act like Return (gate.submit_keys),
+        # as a combo, under a Control an earlier line holds, or as a typed
+        # letter under it: the gate reads the focused element for them too.
+        down = set(a["keys"]) if v == "press" else ({a["key"]} if v == "hold" and a.get("key") != "mouse" else set())
+        chord = bool(down) and submit_keys(down | held)
+        typed_chord = v == "type" and submit_keys(held | {typed_key(c) for c in a["text"]})
+        focus_key = focus_key or chord
+        # A paste: the gate asks when it lands in a terminal.
+        pastes = v in ("press", "hold", "type") and self.gate.pastes(cmd, held)
         if v in ("click", "double") and "x" in a:
             out.append(self._hit(a["x"], a["y"]))
         elif v == "drag":
@@ -950,9 +989,15 @@ class Brain:
             and self._pointer_at is not None
         ):
             out.append(self._hit(*self._pointer_at))
-        elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")):
+        elif focus_key or typed_chord or pastes or (v == "type" and any(c in a["text"] for c in " \n\r")):
             out += self._focused()
         targets = [e for e in out if e]
+        # Every line that types names the focused element to the gate, so a
+        # password field asks whatever is typed into it.
+        typing_into = self._focused() if v == "type" else []
+        hint = self._target_hints.get(cmd.raw) if v in ("click", "double", "drag") and not targets else None
+        if hint:
+            targets = [hint]
         # Planned state after this line.
         if v in ("move", "click", "double", "scroll") and "x" in a:
             self._pointer_at = (a["x"], a["y"])
@@ -993,7 +1038,14 @@ class Brain:
             hit = None
         if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app()):
             self._plan_app = None
-        return {"targets": targets, "held": held, "app": app}
+        plan = {"targets": targets, "held": held, "app": app}
+        # Only where the gate reads them: the focus of a line that types, the
+        # user's words for a line that opens something.
+        if typing_into:
+            plan["focus"] = typing_into
+        if v == "open" and self._request():
+            plan["request"] = self._request()
+        return plan
 
     async def _let_go_before_exit(self, why: str) -> None:
         """A run is ending (done, early done, max turns, timeout, an
@@ -1458,9 +1510,7 @@ class Brain:
         if refocus_error:
             res = ExecResult(cmd, error=refocus_error)
         else:
-            res = await self.executor.execute(
-                replace(cmd, args={**cmd.args, "ax_only": True}) if verdict.fast else cmd, frame
-            )
+            res = await self.executor.execute(self._marked(cmd, verdict), frame)
         if res.error == STOPPED_BEFORE_SEND:
             self._skip_stopped(cmd, timing, held)  # the sink saw the stop before it posted
             return
@@ -1491,7 +1541,7 @@ class Brain:
             elif refocus_error := await self._still_in_front(cmd):
                 res = ExecResult(cmd, error=refocus_error)
             else:
-                res = await self.executor.execute(cmd, frame)
+                res = await self.executor.execute(self._marked(cmd, verdict, fast=False), frame)
                 if res.error == STOPPED_BEFORE_SEND:
                     self._skip_stopped(cmd, timing, held)
                     return

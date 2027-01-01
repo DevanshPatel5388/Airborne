@@ -6,7 +6,9 @@
 //!
 //! - Only the application whose D-Bus connection pid is the bound target
 //!   (and whose /proc start time matches) is walked. Other applications'
-//!   trees are never read: for them only the pid of the connection is asked.
+//!   trees are never read here: for them only the pid of the connection is
+//!   asked. (`mask` looks for password fields in them in full screen, by role,
+//!   state and rectangle only.)
 //! - Password text is never read: no Text call is made on it, and nothing
 //!   under it is walked or listed.
 //! - Hidden subtrees (no SHOWING state) are skipped, and the walk is capped.
@@ -62,6 +64,7 @@ fn is_dialog_name(role_name: &str) -> bool {
 
 /// AtspiStateType bits used here.
 pub mod state {
+    pub const FOCUSED: u32 = 12;
     pub const ENABLED: u32 = 8;
     pub const SENSITIVE: u32 = 24;
     pub const SHOWING: u32 = 25;
@@ -163,6 +166,15 @@ pub trait Source {
     fn pid(&mut self, bus: &str) -> Option<u32>;
     fn info(&mut self, obj: &ObjRef) -> Result<NodeInfo, String>;
     fn children(&mut self, obj: &ObjRef) -> Result<Vec<ObjRef>, String>;
+    /// Only the numeric role and the states, for the look for password
+    /// fields (`mask`), which reads every app the frame may show.
+    fn peek(&mut self, obj: &ObjRef) -> Result<(u32, Vec<u32>), String> {
+        self.info(obj).map(|i| (i.role, i.states))
+    }
+    /// Component.GetExtents in screen coordinates.
+    fn extents(&mut self, obj: &ObjRef) -> Option<[i32; 4]> {
+        self.info(obj).ok()?.extents
+    }
     /// Text interface contents, at most `max` characters.
     fn text(&mut self, obj: &ObjRef, max: i32) -> Option<String>;
     /// Application name (the root accessible's Name), for `--private`.

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
-use airborne_client_core::backend::{Capture, Frame, Input};
+use airborne_client_core::backend::{Capture, Frame, Input, Place};
 use airborne_client_core::plan::PlannedEvent;
 use airborne_client_core::privacy::{CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use airborne_client_core::protocol::{DisplayInfo, Mode};
@@ -30,9 +30,11 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use crate::input::{self, Op};
 use crate::keysyms;
+use crate::mask::{self, SharedMasker};
 use crate::monitor;
 use crate::pixels::{self, Canvas, PixelFormat};
 use crate::proc::ProcProbe;
+use crate::protect;
 use crate::target::Candidate;
 use crate::windows::{self, Owned, PaintTracker, X11Window};
 
@@ -46,6 +48,9 @@ struct Atoms {
     wm_pid: u32,
     wm_state: u32,
     wm_state_hidden: u32,
+    active_window: u32,
+    wm_name: u32,
+    opacity: u32,
 }
 
 /// One X connection with what every backend needs from it.
@@ -69,6 +74,9 @@ impl X11 {
             wm_pid: atom(b"_NET_WM_PID")?,
             wm_state: atom(b"_NET_WM_STATE")?,
             wm_state_hidden: atom(b"_NET_WM_STATE_HIDDEN")?,
+            active_window: atom(b"_NET_ACTIVE_WINDOW")?,
+            wm_name: atom(b"_NET_WM_NAME")?,
+            opacity: atom(b"_NET_WM_WINDOW_OPACITY")?,
         };
         Ok(X11 {
             conn,
@@ -85,6 +93,53 @@ impl X11 {
             .and_then(|c| c.reply().ok())
             .and_then(|r| r.value32().map(|v| v.collect()))
             .unwrap_or_default()
+    }
+
+    fn bytes(&self, w: Window, prop: impl Into<u32>) -> Vec<u8> {
+        self.conn
+            .get_property(false, w, prop.into(), AtomEnum::ANY, 0, 256)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| r.value)
+            .unwrap_or_default()
+    }
+
+    fn title(&self, w: Window) -> String {
+        let name = self.bytes(w, self.atoms.wm_name);
+        let name = if name.is_empty() {
+            self.bytes(w, AtomEnum::WM_NAME)
+        } else {
+            name
+        };
+        String::from_utf8_lossy(&name).into_owned()
+    }
+
+    /// WM_CLASS: instance and class.
+    fn class(&self, w: Window) -> Vec<String> {
+        self.bytes(w, AtomEnum::WM_CLASS)
+            .split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect()
+    }
+
+    /// The window that has the keyboard: the active one, else the top-level
+    /// around the input focus.
+    fn active(&self) -> Option<Window> {
+        self.prop32(self.root, self.atoms.active_window, AtomEnum::WINDOW, 1)
+            .first()
+            .copied()
+            .filter(|w| *w != x11rb::NONE)
+            .or_else(|| self.frame_of(self.conn.get_input_focus().ok()?.reply().ok()?.focus))
+    }
+
+    /// The pid of the app that has the keyboard.
+    pub fn front_pid(&self) -> Option<u32> {
+        let active = self.active()?;
+        self.all()
+            .into_iter()
+            .find(|w| w.id == active || w.frame == active)?
+            .pid
     }
 
     /// Top-level ancestor (child of the root) of `w`.
@@ -109,11 +164,25 @@ impl X11 {
             .reply()
             .ok()?;
         let frame = self.frame_of(id)?;
-        let offset = if frame == id {
-            [0, 0]
+        let rect = [at.dst_x as i32, at.dst_y as i32, geo.width as i32, geo.height as i32];
+        let (offset, outer) = if frame == id {
+            ([0, 0], rect)
         } else {
             let o = self.conn.translate_coordinates(id, frame, 0, 0).ok()?.reply().ok()?;
-            [o.dst_x as i32, o.dst_y as i32]
+            let offset = [o.dst_x as i32, o.dst_y as i32];
+            let f = self.conn.get_geometry(frame).ok()?.reply().ok()?;
+            let outer = [
+                rect[0] - offset[0],
+                rect[1] - offset[1],
+                f.width as i32,
+                f.height as i32,
+            ];
+            (offset, outer)
+        };
+        let opaque = |w| {
+            self.prop32(w, self.atoms.opacity, AtomEnum::CARDINAL, 1)
+                .first()
+                .is_none_or(|v| *v == u32::MAX)
         };
         let pid = self
             .prop32(id, self.atoms.wm_pid, AtomEnum::CARDINAL, 1)
@@ -122,22 +191,32 @@ impl X11 {
         let hidden = self
             .prop32(id, self.atoms.wm_state, AtomEnum::ATOM, 64)
             .contains(&self.atoms.wm_state_hidden);
+        let mut names = self.class(id);
+        names.extend(pid.map(crate::proc::names).unwrap_or_default());
         Some(X11Window {
             id,
             frame,
             pid,
-            rect: [at.dst_x as i32, at.dst_y as i32, geo.width as i32, geo.height as i32],
+            rect,
             offset,
             viewable: attrs.map_state == MapState::VIEWABLE,
             hidden,
+            outer,
+            solid: geo.depth != 32 && opaque(id) && opaque(frame),
+            title: self.title(id),
+            names,
         })
+    }
+
+    /// The windows that carry a pid; see [`X11::all`].
+    pub fn list(&self) -> Vec<X11Window> {
+        self.all().into_iter().filter(|w| w.pid.is_some()).collect()
     }
 
     /// Managed windows bottom to top (`_NET_CLIENT_LIST_STACKING`, else
     /// `_NET_CLIENT_LIST`), plus override-redirect top-levels (menus,
-    /// tooltips) that carry a pid. Without a window manager: the root's
-    /// mapped children that carry a pid.
-    pub fn list(&self) -> Vec<X11Window> {
+    /// tooltips). Without a window manager: the root's children.
+    pub fn all(&self) -> Vec<X11Window> {
         let mut ids = self.prop32(self.root, self.atoms.client_list_stacking, AtomEnum::WINDOW, 4096);
         if ids.is_empty() {
             ids = self.prop32(self.root, self.atoms.client_list, AtomEnum::WINDOW, 4096);
@@ -169,10 +248,7 @@ impl X11 {
                 seen.insert(c);
             }
         }
-        ids.into_iter()
-            .filter_map(|id| self.describe(id))
-            .filter(|w| w.pid.is_some())
-            .collect()
+        ids.into_iter().filter_map(|id| self.describe(id)).collect()
     }
 
     /// Monitors from RandR, primary first; the whole screen without RandR.
@@ -286,23 +362,9 @@ impl X11 {
             let Some(start_time) = probe.start_time(pid) else {
                 continue;
             };
-            let mut names = crate::proc::names(pid);
-            let class = self
-                .conn
-                .get_property(false, w.id, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
-                .ok()
-                .and_then(|c| c.reply().ok())
-                .map(|r| r.value)
-                .unwrap_or_default();
-            names.extend(
-                class
-                    .split(|b| *b == 0)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| String::from_utf8_lossy(s).into_owned()),
-            );
             out.push(Candidate {
                 binding: TargetBinding { pid, start_time },
-                names,
+                names: w.names,
             });
         }
         out
@@ -322,10 +384,12 @@ pub struct X11Capture {
     /// Which redirected frames hold only their app's own pixels.
     paint: RefCell<PaintTracker>,
     private_ok: bool,
+    /// Finds what is blacked out in every frame (`mask`).
+    masker: SharedMasker,
 }
 
 impl X11Capture {
-    pub fn new(x: X11, target: Option<TargetBinding>) -> Result<X11Capture, String> {
+    pub fn new(x: X11, target: Option<TargetBinding>, masker: SharedMasker) -> Result<X11Capture, String> {
         let has = |name: &'static str| x.conn.extension_information(name).ok().flatten().is_some();
         let private_ok = has(composite::X11_EXTENSION_NAME)
             && has(damage::X11_EXTENSION_NAME)
@@ -349,6 +413,7 @@ impl X11Capture {
             redirected: RefCell::new(HashMap::new()),
             paint: RefCell::new(PaintTracker::default()),
             private_ok,
+            masker,
         })
     }
 
@@ -512,16 +577,22 @@ impl X11Capture {
 }
 
 impl X11Capture {
-    /// The frame before scaling and JPEG, with the owner it reports.
+    /// The frame before scaling and JPEG, with the owner it reports. Password
+    /// fields and protected windows are black; when they cannot be found the
+    /// error holds the frame.
     pub fn grab_canvas(&mut self, display: u32, plan: &CapturePlan) -> Result<(Canvas, Option<TargetBinding>), String> {
         let bounds = self.display_bounds(display).ok_or("unknown display")?;
-        match (plan.keep.is_some(), self.target) {
-            (false, _) => Ok((self.full(plan)?, None)),
+        let before = self.x.all();
+        let (mut canvas, owner) = match (plan.keep.is_some(), self.target) {
+            (false, _) => (self.full(plan)?, None),
             // Private mode: built only from the target's windows. Any failure
             // means no frame, never a fallback to the full screen.
-            (true, Some(t)) => Ok((self.private(t, plan, bounds)?, Some(t))),
-            (true, None) => Err("Private mode without a bound target".into()),
-        }
+            (true, Some(t)) => (self.private(t, plan, bounds)?, Some(t)),
+            (true, None) => return Err("Private mode without a bound target".into()),
+        };
+        let boxes = self.masker.borrow_mut().boxes(&before, &self.x.all())?;
+        mask::cover(&mut canvas, plan.region, &boxes);
+        Ok((canvas, owner))
     }
 }
 
@@ -568,6 +639,23 @@ impl Capture for X11Capture {
         });
         let paint = self.paint.borrow();
         windows::private_infos(&owned, self.target, |frame| tracked && paint.painted(frame))
+    }
+
+    fn protected(&self, place: Place) -> bool {
+        let windows = self.x.all();
+        match place {
+            Place::App(t) => protect::is_app(&windows, t.pid),
+            Place::Point(at) => protect::at_point(&windows, at),
+            Place::Front => {
+                let active = self.x.active();
+                // No window has the keyboard: X sends keys to the one under the pointer.
+                let under = || {
+                    let at = self.x.pointer();
+                    at.is_ok_and(|(x, y)| protect::at_point(&windows, [x as f64, y as f64]))
+                };
+                protect::in_front(&windows, active) || active.is_none() && under()
+            }
+        }
     }
 
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
@@ -675,6 +763,11 @@ impl XTestInput {
 impl Input for XTestInput {
     fn name(&self) -> &'static str {
         "xtest"
+    }
+
+    /// XTest input goes to whatever is under the pointer or has the focus.
+    fn confines_drive(&self) -> bool {
+        false
     }
 
     fn post(
