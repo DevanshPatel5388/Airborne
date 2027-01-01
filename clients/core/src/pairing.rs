@@ -129,7 +129,7 @@ mod tests {
     fn a_token_is_found_by_the_port_of_a_brain_on_this_computer() {
         let home = home("found");
         assert_eq!(token_in(&home, URL), None, "no file");
-        let token = "0123456789abcdef".repeat(4);
+        let token = "ab".repeat(32);
         write(&home, &format!("{token}\n"));
         for url in [URL, "ws://127.0.0.9:8765/v1/session", "ws://[::1]:8765/v1/session"] {
             assert_eq!(token_in(&home, url).as_ref(), Some(&token), "{url}");

@@ -203,8 +203,8 @@ DENY_TEXT = re.compile(
 #   `| xxd -r -p | bash`, `openssl base64 -d ... | sh`).
 # - a file fetched and then run in the same line (`curl x -o a; sh a`,
 #   `wget -O a x && chmod +x a`, `curl x > a; . ./a`): `fetch_then_run`,
-#   two patterns and a comparison of the file name, with no backreference
-#   (the Rust port's pattern translator has none).
+#   which compares the file names itself, with no backreference (the Rust
+#   port's pattern translator has none).
 # - shred with an option or a path (`shred -u x`, `shred ~/x`), not the prose
 #   "shred it".
 _ARG = r"[^\s;|&()<>]+[ \t]+"
@@ -216,29 +216,64 @@ DENY_MORE = re.compile(
     r"|\bshred[ \t]+(?:-{1,2}\w|\S*(?:[/~]|\.\w))",
     re.I | re.M,
 )
-# A fetch that saves to a file (group 1: its name), up to the start of the
-# next command of the same line.
-FETCH_SAVES = re.compile(
-    rf"{_FETCH}[^\r\n;|&]*?(?:-o|-O|--output|--output-document|>)[ \t=]*+(?:\./)?([\w.~/-]+)"
-    r"[^\r\n;|&]*(?:;|&&|\|\||[\r\n])\s*+",
-    re.I | re.M,
+# Fetch-then-run reads the line one command at a time, so its cost grows with
+# the length of the text and not with its square (a search from every `curl`
+# to the end of the line would).
+# A command ends at the first of these.
+FETCHED_END = re.compile(r"[\r\n;|&]")
+# What lets the next command run after it, and the space before that command.
+NEXT_COMMAND = re.compile(r"(?:;|&&|\|\||[\r\n])\s*+")
+FETCH_WORD = re.compile(_FETCH, re.I)
+# Where a fetch saves to (group 1: the file's name).
+SAVES = re.compile(
+    r"(?:(?<![\w-])(?:--output-document|--output|-[a-z]*o)|>)[ \t=]*+(?:\./)?([\w.~/-]+)",
+    re.I,
 )
-# What runs a saved file, up to its name: a shell, an interpreter, source,
-# or chmod making it executable. The name and RUNS_SAVED_END follow.
-RUNS_SAVED = (
-    rf"(?:(?:sudo|exec|nohup)[ \t]+)?(?:{_SHELL}|{_INTERP}|source|\.|chmod[ \t]+(?:{_ARG})*?\+?[0-7a-z+]*x[0-7a-z]*)"
-    r"[ \t]+(?:\./)?"
+# A shell, an interpreter or source with a file as its first word (group 1).
+RUNS_SAVED = re.compile(
+    rf"(?:(?:sudo|exec|nohup)[ \t]+)?(?:{_SHELL}|{_INTERP}|source|\.)[ \t]+(?:\./)?([\w.~/-]+)",
+    re.I,
 )
-RUNS_SAVED_END = r"(?![\w.-])"
+# chmod, then its words one at a time: a mode with x in it makes the next
+# word (SAVED_NAME) executable.
+CHMOD_HEAD = re.compile(r"(?:(?:sudo|exec|nohup)[ \t]+)?chmod[ \t]+", re.I)
+CHMOD_WORD = re.compile(r"([^\s;|&()<>]+)[ \t]+")
+CHMOD_MODE = re.compile(r"\+?[0-7a-z+]*x[0-7a-z]*", re.I)
+SAVED_NAME = re.compile(r"(?:\./)?([\w.~/-]+)")
+
+
+def _runs_saved(command: str, names: set[str]) -> bool:
+    m = RUNS_SAVED.match(command)
+    if m and m.group(1).lower() in names:
+        return True
+    head = CHMOD_HEAD.match(command)
+    at = head.end() if head else len(command)
+    while word := CHMOD_WORD.match(command, at):
+        at = word.end()
+        if CHMOD_MODE.fullmatch(word.group(1)):
+            name = SAVED_NAME.match(command, at)
+            if name and name.group(1).lower() in names:
+                return True
+    return False
 
 
 def fetch_then_run(text: str) -> bool:
     """A file is fetched and the next command of the line runs that file."""
-    for m in FETCH_SAVES.finditer(text):
-        runs = re.compile(RUNS_SAVED + re.escape(m.group(1)) + RUNS_SAVED_END, re.I)
-        if runs.match(text, m.end()):
-            return True
+    at = 0
+    while end := FETCHED_END.search(text, at):
+        command = text[at : end.start()]
+        after = NEXT_COMMAND.match(text, end.start())
+        fetch = FETCH_WORD.search(command) if after else None
+        if after and fetch:
+            names = {m.group(1).lower() for m in SAVES.finditer(command[fetch.end() :])}
+            # The next command, to its own end.
+            stop = FETCHED_END.search(text, after.end())
+            if names and _runs_saved(text[after.end() : stop.start() if stop else len(text)], names):
+                return True
+        at = end.start() + 1
     return False
+
+
 # Match command positions (including shell wrappers and pipelines) instead
 # of blocking ordinary prose such as "please format the report". The path
 # before the command is anything up to its last \ or /, except whitespace,

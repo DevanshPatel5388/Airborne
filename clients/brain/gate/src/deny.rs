@@ -67,52 +67,105 @@ fn deny_more_re() -> &'static Fancy {
     })
 }
 
-fn fetch_saves_re() -> &'static Fancy {
-    static RE: OnceLock<Fancy> = OnceLock::new();
+/// The patterns of Python's `fetch_then_run`, compiled once.
+struct Fetched {
+    end: Fancy,
+    next: Fancy,
+    fetch: Fancy,
+    saves: Fancy,
+    runs: Fancy,
+    chmod: Fancy,
+    word: Fancy,
+    mode: Fancy,
+    name: Fancy,
+}
+
+fn fetched() -> &'static Fetched {
+    static RE: OnceLock<Fetched> = OnceLock::new();
     RE.get_or_init(|| {
-        let flags = Flags {
-            ignore_case: true,
-            multiline: true,
-            verbose: false,
-            dotall: false,
+        let plain = |pattern: &str, ignore_case: bool| {
+            let flags = Flags {
+                ignore_case,
+                multiline: false,
+                verbose: false,
+                dotall: false,
+            };
+            translate(pattern, flags)
         };
-        build(&translate(pypatterns::FETCH_SAVES, flags))
+        // Python's match(): at the start of the text it is given.
+        let start = |pattern: &str, ignore_case: bool| build(&format!("\\A(?:{})", plain(pattern, ignore_case)));
+        Fetched {
+            end: build(&plain(pypatterns::FETCHED_END, false)),
+            next: start(pypatterns::NEXT_COMMAND, false),
+            fetch: build(&plain(pypatterns::FETCH_WORD, true)),
+            saves: build(&plain(pypatterns::SAVES, true)),
+            runs: start(pypatterns::RUNS_SAVED, true),
+            chmod: start(pypatterns::CHMOD_HEAD, true),
+            word: start(pypatterns::CHMOD_WORD, false),
+            mode: build(&format!("\\A(?:{})\\z", plain(pypatterns::CHMOD_MODE, true))),
+            name: start(pypatterns::SAVED_NAME, false),
+        }
     })
 }
 
-/// Python `fetch_then_run(text)`: a file is fetched and the next command of
-/// the line runs that file. Two patterns and the file's name between them,
-/// since the translated patterns have no backreference.
-fn fetch_then_run(text: &str) -> Result<bool, fancy_regex::Error> {
-    let flags = Flags {
-        ignore_case: true,
-        multiline: false,
-        verbose: false,
-        dotall: false,
+/// Python `_runs_saved(command, names)`: the command runs one of the files,
+/// or makes one executable.
+fn runs_saved(command: &str, names: &[String]) -> Result<bool, fancy_regex::Error> {
+    let re = fetched();
+    let named = |found: Option<fancy_regex::Captures<'_, str>>| {
+        found
+            .and_then(|c| c.get(1))
+            .is_some_and(|m| names.contains(&m.as_str().to_lowercase()))
     };
-    let mut at = 0;
-    while let Some(found) = fetch_saves_re().captures_from_pos(text, at)? {
-        let (Some(whole), Some(name)) = (found.get(0), found.get(1)) else {
+    if named(re.runs.captures(command)?) {
+        return Ok(true);
+    }
+    let Some(head) = re.chmod.find(command)? else {
+        return Ok(false);
+    };
+    let mut at = head.end();
+    while let Some(word) = re.word.captures(&command[at..])? {
+        let (Some(whole), Some(mode)) = (word.get(0), word.get(1)) else {
             break;
         };
-        let runs = format!(
-            "\\A{}(?i:{}){}",
-            translate(pypatterns::RUNS_SAVED, flags),
-            regex::escape(name.as_str()),
-            translate(pypatterns::RUNS_SAVED_END, flags),
-        );
-        if build(&runs).is_match(&text[whole.end()..])? {
+        at += whole.end();
+        if re.mode.is_match(mode.as_str())? && named(re.name.captures(&command[at..])?) {
             return Ok(true);
         }
-        // Python's finditer goes on after the match (one character on after an empty one).
-        at = if whole.end() > whole.start() {
-            whole.end()
-        } else {
-            match text[whole.end()..].chars().next() {
-                Some(c) => whole.end() + c.len_utf8(),
-                None => break,
+    }
+    Ok(false)
+}
+
+/// Python `fetch_then_run(text)`: a file is fetched and the next command of
+/// the line runs that file. It reads the line one command at a time, so its
+/// cost grows with the length of the text and not with its square, and it
+/// compares the file names itself (the translated patterns have no
+/// backreference).
+fn fetch_then_run(text: &str) -> Result<bool, fancy_regex::Error> {
+    let re = fetched();
+    let mut at = 0;
+    while let Some(end) = re.end.find(&text[at..])? {
+        let end = at + end.start();
+        let command = &text[at..end];
+        if let Some(after) = re.next.find(&text[end..])?
+            && let Some(fetch) = re.fetch.find(command)?
+        {
+            let mut names = vec![];
+            for saved in re.saves.captures_iter(&command[fetch.end()..]) {
+                if let Some(name) = saved?.get(1) {
+                    names.push(name.as_str().to_lowercase());
+                }
             }
-        };
+            names.sort();
+            names.dedup();
+            let next = &text[end + after.end()..];
+            let stop = re.end.find(next)?.map_or(next.len(), |m| m.start());
+            if !names.is_empty() && runs_saved(&next[..stop], &names)? {
+                return Ok(true);
+            }
+        }
+        // Every command end is one byte.
+        at = end + 1;
     }
     Ok(false)
 }

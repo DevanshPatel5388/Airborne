@@ -103,7 +103,9 @@ def main(argv: list[str]) -> int:
     fresh = regenerate(current)
     if "--check" in argv:
         if fresh != current:
-            print(f"{TARGET.relative_to(ROOT)} is out of date: run python scripts/gen_gate_patterns.py", file=sys.stderr)
+            print(
+                f"{TARGET.relative_to(ROOT)} is out of date: run python scripts/gen_gate_patterns.py", file=sys.stderr
+            )
             return 1
         return 0
     if fresh != current:
